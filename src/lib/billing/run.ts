@@ -16,13 +16,20 @@
  * is recorded as failed with the reason, so a person can finish it from the app. Hours are never billed twice:
  * they are marked the moment the invoice exists.
  *
- * The wording of the email's work list is the founders' own: each line is a logged entry's description.
- * No model writes anything here, so nothing unreviewed is invented and sent.
+ * The email has two accounts of the work. The list is the founders' own words: each line is a logged
+ * entry's description. Above it sits a two or three sentence summary that Axon writes from those same
+ * lines and nothing else. Nobody reviews that summary before it goes, so it is kept on a short lead: it is
+ * told to use only the entries, it is capped in length, and if the model fails or answers oddly the email
+ * simply goes without it.
+ *
+ * After a run, anything that did not go out (failed or skipped) is emailed to the studio, so a problem is
+ * seen the same day and not when someone next opens the app.
  */
 
 import { render } from "@react-email/render";
 import InvoiceEmail from "../../../emails/invoice";
 import { getResend } from "../../app/api/email/signedRequest";
+import { askAxon, type AxonAsk } from "../axon";
 import { MIN_CENTS, ensurePaymentLink } from "../../app/api/stripe/paymentLink";
 import { db } from "../../app/api/stripe/shared";
 import { invoicePdf } from "./pdf";
@@ -32,6 +39,44 @@ import { billingBlockers, billingDraft, type BillableEntry } from "./rules";
 const FROM = "CodeWithAli <mailer@codewithali.com>";
 /** The most clients billed in one run, so a bad query can never send a flood. */
 export const MAX_CLIENTS_PER_RUN = 15;
+/** Where the studio hears about a run that did not go out. BILLING_ALERT_TO overrides it. */
+const ALERT_TO = "unfold@codewithali.com";
+/** The longest summary that is let into an email. Longer means the model did not do what it was asked. */
+const MAX_SUMMARY_CHARS = 600;
+
+/** What Axon is asked for the email's summary. */
+const SUMMARY: AxonAsk = {
+  maxTokens: 300,
+  keys: ["summary"],
+  ask: [
+    "Write a short summary of a week of work for the client named in `client`, to sit at the top of their invoice email.",
+    "`entries` is the time log for the period: each has the day, how long, and what was worked on. Use only what the entries say. Do not add features, results, plans or promises that are not in them.",
+    "Two or three plain sentences in the client's terms: what was worked on, grouped where entries are about the same thing. No greeting, no sign-off, no amounts of money, no hours, no list markers. Refer to the studio as \"we\".",
+    'Shape: {"summary":""}',
+  ].join("\n"),
+};
+
+/**
+ * Asks Axon for the email's summary of the work. Never throws and never blocks the invoice: any failure,
+ * an empty answer or one that is too long gives null, and the email goes without a summary.
+ * @param clientName The client's name.
+ * @param work The entries being billed, as shown in the email.
+ */
+async function summarize(clientName: string, work: { day: string; text: string; time: string }[]): Promise<string | null> {
+  try {
+    const asked = await askAxon(SUMMARY, JSON.stringify({ client: clientName, entries: work }));
+    if (!asked.ok) {
+      console.error("[weekly-billing] no summary:", asked.error, asked.providerCode ?? "");
+      return null;
+    }
+    const s = typeof asked.result.summary === "string" ? asked.result.summary.replace(/\s+/g, " ").trim() : "";
+    return s && s.length <= MAX_SUMMARY_CHARS ? s : null;
+  } catch (e) {
+    console.error("[weekly-billing] no summary:", e);
+    return null;
+  }
+}
+
 const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
 
 interface ClientRow {
@@ -239,11 +284,13 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
     payUrl: link.url,
   });
 
+  const summary = await summarize(client.name, work);
   const intro = `Here is your invoice for work through ${showDay(periodEnd, true)}. The PDF is attached, and you can pay online with the button below.`;
   const text = [
     `Dear ${clientName},`,
     "",
     intro,
+    ...(summary ? ["", summary] : []),
     "",
     `Invoice: #${invoiceId}`,
     `For: ${title}`,
@@ -259,7 +306,7 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
   ].join("\n");
   let html = "";
   try {
-    html = await render(InvoiceEmail({ clientName, invoiceId: String(invoiceId), invoiceTitle: title, amount, payUrl: link.url, intro, work }));
+    html = await render(InvoiceEmail({ clientName, invoiceId: String(invoiceId), invoiceTitle: title, amount, payUrl: link.url, intro, summary: summary ?? undefined, work }));
   } catch (e) {
     // The plain-text body still goes out if rendering fails.
     console.error("[weekly-billing] react-email render failed:", e);
@@ -318,5 +365,34 @@ export async function runWeeklyBilling(options: RunOptions): Promise<{ periodEnd
       results.push(outcome);
     }
   }
+  if (!options.dry) await alertStudio(periodEnd, results);
   return { periodEnd, dry: options.dry, results };
+}
+
+/**
+ * Emails the studio when anything in a run did not go out: a failure, or a client skipped for a reason
+ * someone has to fix. Says nothing when every client was sent or had nothing to bill.
+ * @param periodEnd The period's last day.
+ * @param results What happened for each client.
+ */
+async function alertStudio(periodEnd: string, results: ClientOutcome[]): Promise<void> {
+  const bad = results.filter((r) => r.status === "failed" || r.status === "skipped");
+  if (!bad.length) return;
+  const to = (process.env.BILLING_ALERT_TO ?? ALERT_TO).split(",").map((s) => s.trim()).filter((s) => EMAIL.test(s));
+  if (!to.length) return;
+  const sent = results.filter((r) => r.status === "sent");
+  const text = [
+    `Automatic billing ran for the period ending ${showDay(periodEnd, true)}. ${bad.length} ${bad.length === 1 ? "client was" : "clients were"} not invoiced.`,
+    "",
+    ...bad.flatMap((r) => [`${r.client}: ${r.status === "failed" ? "FAILED" : "skipped"}`, `  ${r.detail ?? "No reason was recorded."}`, ""]),
+    sent.length ? `Sent as normal: ${sent.map((r) => `${r.client} (invoice #${r.invoiceId}, ${showMoney(r.amountCents ?? 0)})`).join(", ")}.` : "No invoice was sent in this run.",
+    "",
+    "Open the client in Takeover to see the run and finish it by hand.",
+  ].join("\n");
+  try {
+    const { error } = await getResend().emails.send({ from: FROM, to, subject: `Automatic billing: ${bad.length} not invoiced (${bad.map((r) => r.client).join(", ")})`.slice(0, 200), text });
+    if (error) console.error("[weekly-billing] the alert email was refused:", error.message);
+  } catch (e) {
+    console.error("[weekly-billing] the alert email could not be sent:", e);
+  }
 }

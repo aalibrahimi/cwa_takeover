@@ -11,14 +11,24 @@ For each of those clients it:
 4. emails the client the invoice, with the PDF attached, the pay button, and the list of work it covers
 5. adds it to the client's timeline and records the run in `billing_runs`
 
-No billable hours means no invoice and no email. The list of work in the email is the logged entries'
-own descriptions, so write them the way you would want a client to read them.
+No billable hours means no invoice and no email.
+
+The email describes the work twice. The list is the logged entries' own descriptions, so write them the
+way you would want a client to read them. Above the list is a two or three sentence summary that Axon
+writes from those same lines. Nobody reviews it before it goes, so it is told to use only the entries and
+is dropped if the model fails or the answer is too long: the invoice goes out either way.
+
+If anything does not go out (a failure, or a client skipped for a missing email or rate), the job emails
+`unfold@codewithali.com` the same day with the client and the reason.
 
 ## Before it can run
 
 - Run `migrations/billing_auto_01.sql` from the desktop repo in Supabase.
 - The site's environment needs `CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE`,
   `STRIPE_SECRET_KEY` and `RESEND_API_KEY`. These are the ones the other routes already use.
+- `ANTHROPIC_API_KEY` for the summary. Without it the email goes out with the list only.
+- Optional: `BILLING_ALERT_TO`, to send the "did not go out" email somewhere other than
+  `unfold@codewithali.com`.
 - Optional: `BILLING_COPY_TO`, a comma-separated list of addresses that get a blind copy of every
   invoice the job sends. Worth setting while this is new.
 - A client is billed only when it is switched on, marked Active, and has a contact email and an hourly rate.

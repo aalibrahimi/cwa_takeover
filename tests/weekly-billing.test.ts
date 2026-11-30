@@ -18,6 +18,7 @@ process.env.STRIPE_SECRET_KEY = "sk_test_fake";
 process.env.SUPABASE_URL = "https://db.example";
 process.env.SUPABASE_SERVICE_ROLE = "service";
 process.env.RESEND_API_KEY = "re_fake";
+process.env.ANTHROPIC_API_KEY = "sk-ant-fake";
 
 type Json = Record<string, unknown>;
 type Call = { method: string; url: string; body: Json | null; raw: string };
@@ -36,6 +37,9 @@ const world = {
   mailFail: false,
   stripeFail: false,
   invoice: null as Json | null,
+  /** What the model stand-in answers with, as text, and with which status. */
+  modelText: "",
+  modelStatus: 200,
 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -69,6 +73,7 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
     if (method === "DELETE") return json([{ invoice_id: 77 }]);
     return json([{}], 201);
   }
+  if (url.includes("api.anthropic.com")) return world.modelStatus === 200 ? json({ content: [{ type: "text", text: world.modelText }] }) : json({ error: { message: "overloaded" } }, world.modelStatus);
   if (url.includes("api.stripe.com") && world.stripeFail) return json({ error: { message: "card network down" } }, 500);
   if (url.endsWith("/prices")) return json({ id: "price_1" });
   if (url.endsWith("/payment_links")) return json({ id: "plink_1", url: "https://buy.stripe.com/test_1" });
@@ -85,7 +90,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   globalThis.fetch = fakeFetch as typeof fetch;
-  Object.assign(world, { calls: [], clients: [{ ...CLIENT }], entries: [entry("a", "2026-11-24", 183, "Booking calendar"), entry("b", "2026-11-25", 100, "Rate import fix")], alreadyRan: false, marked: null, mailFail: false, stripeFail: false, invoice: null });
+  Object.assign(world, { calls: [], clients: [{ ...CLIENT }], entries: [entry("a", "2026-11-24", 183, "Booking calendar"), entry("b", "2026-11-25", 100, "Rate import fix")], alreadyRan: false, marked: null, mailFail: false, stripeFail: false, invoice: null, modelText: '{"summary":"We polished the booking calendar and fixed the rate import."}', modelStatus: 200 });
 });
 
 /**
@@ -98,6 +103,8 @@ const run = async (query = "", secret = process.env.CRON_SECRET!) => {
   return { status: r.status, body: (await r.json()) as { results?: Json[]; error?: string } };
 };
 const writes = () => world.calls.filter((c) => c.method !== "GET");
+/** Emails sent to an address. */
+const mailsTo = (address: string) => world.calls.filter((c) => c.url.includes("api.resend.com") && (c.body?.to as string[] | undefined)?.includes(address));
 const to = (part: string, method?: string) => world.calls.filter((c) => c.url.includes(part) && (!method || c.method === method));
 
 describe("who may start a run", () => {
@@ -135,6 +142,7 @@ describe("a normal week", () => {
     await run();
     const mails = to("api.resend.com");
     expect(mails).toHaveLength(1);
+    expect(String(mails[0].body!.text)).toContain("We polished the booking calendar");
     const mail = mails[0].body!;
     expect(mail.to).toEqual(["ibrahim@example.com"]);
     expect(mail.from).toBe("CodeWithAli <mailer@codewithali.com>");
@@ -190,7 +198,7 @@ describe("when a step fails", () => {
     const { body } = await run();
     expect(body.results![0].status).toBe("failed");
     expect(String(body.results![0].detail)).toContain("Invoice #77");
-    expect(to("api.resend.com")).toHaveLength(1);
+    expect(mailsTo("ibrahim@example.com")).toHaveLength(1);
     expect(to("/billing_runs", "POST")[0].body).toMatchObject({ status: "failed", invoice_id: 77 });
     expect(to("/client_activity", "POST")).toHaveLength(0);
   });
@@ -199,7 +207,7 @@ describe("when a step fails", () => {
     world.stripeFail = true;
     const { body } = await run();
     expect(body.results![0].status).toBe("failed");
-    expect(to("api.resend.com")).toHaveLength(0);
+    expect(mailsTo("ibrahim@example.com")).toHaveLength(0);
   });
 
   test("the hours were billed by something else first: the empty invoice is removed and nothing is sent", async () => {
@@ -208,7 +216,7 @@ describe("when a step fails", () => {
     expect(body.results![0].status).toBe("failed");
     expect(to("/invoices", "DELETE")).toHaveLength(1);
     expect(to("api.stripe.com")).toHaveLength(0);
-    expect(to("api.resend.com")).toHaveLength(0);
+    expect(mailsTo("ibrahim@example.com")).toHaveLength(0);
   });
 
   test("only some hours could be marked: nothing is sent, and the invoice is left for a person to check", async () => {
@@ -216,7 +224,7 @@ describe("when a step fails", () => {
     const { body } = await run();
     expect(body.results![0].status).toBe("failed");
     expect(to("/invoices", "DELETE")).toHaveLength(0);
-    expect(to("api.resend.com")).toHaveLength(0);
+    expect(mailsTo("ibrahim@example.com")).toHaveLength(0);
   });
 
   test("one client failing does not stop the next", async () => {
@@ -232,5 +240,66 @@ describe("what counts as this week", () => {
     const { body } = await run();
     expect(body.results![0]).toMatchObject({ status: "sent", minutes: 60, amountCents: 3500 });
     expect(decodeURIComponent(to("/time_entries", "PATCH")[0].url)).toContain("id=in.(a)");
+  });
+});
+
+describe("Axon's summary", () => {
+  test("is asked for from the billed entries only, with the instructions written here", async () => {
+    await run();
+    const call = to("api.anthropic.com")[0].body as { system: string; messages: { content: string }[] };
+    expect(call.system).toContain("Use only what the entries say");
+    expect(JSON.parse(call.messages[0].content)).toEqual({ client: "Revora", entries: [{ day: "Nov 24", text: "Booking calendar", time: "3 h 3 min" }, { day: "Nov 25", text: "Rate import fix", time: "1 h 40 min" }] });
+  });
+
+  test("the model failing, or answering with nonsense, never holds up the invoice", async () => {
+    world.modelStatus = 529;
+    expect((await run()).body.results![0].status).toBe("sent");
+    world.calls = [];
+    world.invoice = null;
+    world.modelStatus = 200;
+    world.modelText = "I cannot help with that";
+    expect((await run()).body.results![0].status).toBe("sent");
+    expect(String(mailsTo("ibrahim@example.com")[0].body!.text)).not.toContain("cannot help");
+  });
+
+  test("a summary that runs too long is left out", async () => {
+    world.modelText = JSON.stringify({ summary: "x".repeat(900) });
+    await run();
+    expect(String(mailsTo("ibrahim@example.com")[0].body!.text)).not.toContain("xxxx");
+  });
+
+  test("is not asked for when nothing is being sent", async () => {
+    world.entries = [];
+    await run();
+    await run("?dry=1");
+    expect(to("api.anthropic.com")).toHaveLength(0);
+  });
+});
+
+describe("telling the studio", () => {
+  test("a failure is emailed to unfold@codewithali.com with the reason", async () => {
+    world.stripeFail = true;
+    await run();
+    const alerts = mailsTo("unfold@codewithali.com");
+    expect(alerts).toHaveLength(1);
+    expect(String(alerts[0].body!.subject)).toContain("Revora");
+    expect(String(alerts[0].body!.text)).toContain("FAILED");
+    expect(String(alerts[0].body!.text)).toContain("payment link could not be made");
+  });
+
+  test("a client skipped for a missing rate is reported too", async () => {
+    world.clients = [{ ...CLIENT, hourly_rate_cents: null }];
+    await run();
+    expect(String(mailsTo("unfold@codewithali.com")[0].body!.text)).toContain("No hourly rate");
+  });
+
+  test("a clean run, a quiet week and a dry run send no alert", async () => {
+    await run();
+    world.entries = [];
+    world.invoice = null;
+    await run();
+    world.stripeFail = true;
+    await run("?dry=1");
+    expect(mailsTo("unfold@codewithali.com")).toHaveLength(0);
   });
 });

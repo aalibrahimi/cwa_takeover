@@ -25,6 +25,8 @@ export interface InvoiceEmailProps {
   payUrl?: string;
   /** The sentence under the greeting. Defaults to "Attached you will find your invoice as a PDF." */
   intro?: string;
+  /** A short summary of the work, in a paragraph of its own under the intro. Optional. */
+  summary?: string;
   /** The work the invoice covers, one row each: the day, what was done and how long. Shown as a list under the facts. Optional. */
   work?: { day: string; text: string; time: string }[];
 }
@@ -37,7 +39,7 @@ const BRAND = {
   footerNote: "Sent from CodeWithAli · codewithali.com",
 };
 
-export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amount, payUrl, intro, work }: InvoiceEmailProps) {
+export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amount, payUrl, intro, summary, work }: InvoiceEmailProps) {
   const facts: [string, string][] = [["Invoice", `#${invoiceId}`]];
   if (invoiceTitle) facts.push(["For", invoiceTitle]);
   if (amount) facts.push(["Amount", amount]);
@@ -57,6 +59,8 @@ export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amou
           <Section style={styles.content}>
             <Text style={styles.paragraph}>Dear {clientName},</Text>
             <Text style={styles.paragraph}>{intro ?? "Attached you will find your invoice as a PDF."}</Text>
+
+            {summary && <Text style={styles.paragraph}>{summary}</Text>}
 
             <Section style={styles.facts}>
               {facts.map(([k, v]) => (
