@@ -2,7 +2,8 @@
  * Automatic weekly billing: what the Friday job does for each client that has it switched on.
  *
  * For one client, in order:
- *   1. Stop if this client was already billed for this period (a retried job must not bill twice).
+ *   1. Stop if this client was already billed for this period (a retried job must not bill twice), or if
+ *      this is not one of its Fridays (a client can be billed weekly, every two weeks, or monthly).
  *   2. Stop, and say why, if the client has no contact email, no hourly rate, or is not Active.
  *   3. Gather the billable hours that are not on an invoice yet, up to and including the period's last day.
  *      None: record "nothing to bill" and stop. No invoice is raised for zero.
@@ -31,9 +32,9 @@ import InvoiceEmail from "../../../emails/invoice";
 import { getResend } from "../../app/api/email/signedRequest";
 import { askAxon, type AxonAsk } from "../axon";
 import { MIN_CENTS, ensurePaymentLink } from "../../app/api/stripe/paymentLink";
-import { db } from "../../app/api/stripe/shared";
+import { UpstreamError, db } from "../../app/api/stripe/shared";
 import { invoicePdf } from "./pdf";
-import { billingBlockers, billingDraft, type BillableEntry } from "./rules";
+import { asCadence, billingBlockers, billingDraft, isBillingDue, type BillableEntry } from "./rules";
 
 /** The only address invoices are sent from. The same one /api/email/invoice uses. */
 const FROM = "CodeWithAli <mailer@codewithali.com>";
@@ -88,13 +89,33 @@ interface ClientRow {
   hourly_rate_cents: number | null;
   company: string | null;
   auto_billing: boolean;
+  /** "weekly", "biweekly" or "monthly". Absent until migrations/clients_hub_08.sql is run, which reads as weekly. */
+  billing_cadence?: string | null;
 }
 
-/** What happened for one client. "already" and "would_send" are answers only; they are not recorded. */
+/** The rank of the CEO and COO in the employee table. The same number the Stripe webhook uses. */
+const FOUNDER_RANK = 99;
+
+/**
+ * The founders' email addresses, lower-cased and without repeats. They get a blind copy of every invoice the
+ * job sends, and they are the only people a test invoice can be sent to.
+ * @returns The addresses, or none if the employee table could not be read.
+ */
+export async function founderEmails(): Promise<string[]> {
+  try {
+    const rows = await db<{ email: string | null }>("GET", `employee?role_rank=gte.${FOUNDER_RANK}&select=email`);
+    return [...new Set(rows.map((r) => r.email?.trim().toLowerCase() ?? "").filter((e) => EMAIL.test(e)))];
+  } catch (e) {
+    console.error("[weekly-billing] could not read the founders' addresses:", e);
+    return [];
+  }
+}
+
+/** What happened for one client. Only sent, nothing, skipped and failed are recorded; the rest are answers to whoever asked. */
 export interface ClientOutcome {
   clientId: string;
   client: string;
-  status: "sent" | "nothing" | "skipped" | "failed" | "already" | "would_send";
+  status: "sent" | "nothing" | "skipped" | "failed" | "already" | "not_due" | "would_send" | "test_sent";
   invoiceId?: number;
   minutes?: number;
   amountCents?: number;
@@ -106,6 +127,10 @@ export interface RunOptions {
   dry: boolean;
   /** Limit the run to one client. */
   onlyClientId?: string;
+  /** With onlyClientId: look at that client even when its automatic billing is switched off. For previews from the app. */
+  includeOff?: boolean;
+  /** Send a test invoice to this address in place of billing: nothing is raised, marked, linked or recorded. Needs onlyClientId. */
+  testTo?: string;
   /** The moment of the run. The period ends on this day in Pacific time. */
   now: Date;
 }
@@ -170,19 +195,31 @@ async function record(outcome: ClientOutcome, periodEnd: string): Promise<void> 
  * @param client The client's row.
  * @param periodEnd The last day of work to include, YYYY-MM-DD.
  * @param dry True to change nothing.
+ * @param copies Addresses that get a blind copy of the invoice email.
+ * @param testTo Given, a test invoice is emailed to this address and nothing else happens: no invoice, no hours marked, no link, no record.
  */
-export async function billClient(client: ClientRow, periodEnd: string, dry: boolean): Promise<ClientOutcome> {
+export async function billClient(client: ClientRow, periodEnd: string, dry: boolean, copies: string[] = [], testTo?: string): Promise<ClientOutcome> {
   const base = { clientId: client.id, client: client.name };
+  const test = !!testTo;
 
-  const done = await db("GET", `billing_runs?client_id=eq.${client.id}&period_end=eq.${periodEnd}&status=in.(sent,nothing)&select=id&limit=1`);
-  if (done.length) return { ...base, status: "already", detail: `Already handled for the period ending ${periodEnd}.` };
+  // The last run that sent an invoice or found nothing to bill decides two things: whether this period is
+  // already done, and, for a client billed every two weeks, whether this Friday counts.
+  const [last] = await db<{ period_end: string }>("GET", `billing_runs?client_id=eq.${client.id}&status=in.(sent,nothing)&select=period_end&order=period_end.desc&limit=1`);
+  if (!test) {
+    if (last?.period_end === periodEnd) return { ...base, status: "already", detail: `Already handled for the period ending ${periodEnd}.` };
+    const cadence = asCadence(client.billing_cadence);
+    if (!isBillingDue(cadence, periodEnd, last?.period_end ?? null)) {
+      return { ...base, status: "not_due", detail: cadence === "monthly" ? "Billed monthly, on the last Friday of the month. Not this one." : "Billed every two weeks. Not this Friday." };
+    }
+  }
 
-  const blockers = billingBlockers(client);
-  const to = client.contact_email?.trim() ?? "";
-  if (to && !EMAIL.test(to)) blockers.push("The contact email is not one valid address");
+  // A test goes to the person testing, so the client's own address is not needed for it.
+  const blockers = billingBlockers(client).filter((b) => !test || !/contact email/i.test(b));
+  const to = testTo ?? client.contact_email?.trim() ?? "";
+  if (!test && to && !EMAIL.test(to)) blockers.push("The contact email is not one valid address");
   if (blockers.length) {
     const outcome: ClientOutcome = { ...base, status: "skipped", detail: `${blockers.join(". ")}.` };
-    if (!dry) await record(outcome, periodEnd);
+    if (!dry && !test) await record(outcome, periodEnd);
     return outcome;
   }
 
@@ -193,22 +230,60 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
 
   if (!draft.entryIds.length) {
     const outcome: ClientOutcome = { ...base, status: "nothing" };
-    if (!dry) await record(outcome, periodEnd);
+    if (!dry && !test) await record(outcome, periodEnd);
     return outcome;
   }
   if (draft.amountCents < MIN_CENTS) {
     const outcome: ClientOutcome = { ...base, ...sums, status: "skipped", detail: "The total is under $0.50, which cannot be charged. The hours stay unbilled for next week." };
-    if (!dry) await record(outcome, periodEnd);
+    if (!dry && !test) await record(outcome, periodEnd);
     return outcome;
   }
   if (dry) return { ...base, ...sums, status: "would_send", detail: `${draft.entryIds.length} entries, ${showTime(draft.minutes)}, to ${to}.` };
 
-  // ── From here on things change. ──
   const range = draft.from === draft.to ? showDay(draft.from!) : `${showDay(draft.from!)} to ${showDay(draft.to!)}`;
   const title = `${client.name}, ${range}`;
   const total = draft.amountCents / 100;
   const line = { name: `Hours, ${range}`, qty: draft.hours, price: rateCents / 100, total };
+  const billed = entries.filter((e) => draft.entryIds.includes(e.id)).sort((x, y) => x.date.localeCompare(y.date));
+  const work = billed.map((e) => ({ day: showDay(e.date), text: e.description?.trim() || "Work on the project", time: showTime(e.duration_minutes) }));
+  const amount = showMoney(draft.amountCents);
+  const clientName = client.contact_name?.trim() || client.name;
+  /**
+   * The invoice PDF.
+   * @param invoiceId The number printed on it.
+   * @param payUrl Where to pay, when there is a link.
+   */
+  const pdfFor = (invoiceId: number | string, payUrl?: string) =>
+    invoicePdf({ invoiceId, date: showDay(periodEnd, true), clientName, clientEmail: client.contact_email?.trim() || undefined, title, work, totalTime: showTime(draft.minutes), hours: String(draft.hours), rate: showMoney(rateCents), total: amount, payUrl });
 
+  // ── A test: the same email and PDF, sent to the person testing. Nothing is raised, marked, linked or recorded. ──
+  if (test) {
+    const summary = await summarize(client.name, work);
+    const intro = `This is a test of the automatic invoice for ${client.name}, for work through ${showDay(periodEnd, true)}. Nothing was billed and the client was not emailed. The real one carries an invoice number and a pay button.`;
+    const text = [`Dear ${clientName},`, "", intro, ...(summary ? ["", summary] : []), "", "Invoice: #TEST", `For: ${title}`, `Amount: ${amount}`, "", "What this covers:", ...work.map((w) => `  ${w.day}  ${w.text} (${w.time})`)].join("\n");
+    let html = "";
+    try {
+      html = await render(InvoiceEmail({ clientName, invoiceId: "TEST", invoiceTitle: title, amount, intro, summary: summary ?? undefined, work }));
+    } catch (e) {
+      console.error("[weekly-billing] react-email render failed:", e);
+    }
+    try {
+      const { data, error } = await getResend().emails.send({
+        from: FROM,
+        to: [to],
+        subject: `[Test] Invoice for ${client.name}, work through ${showDay(periodEnd)}`,
+        html: html || undefined,
+        text,
+        attachments: [{ filename: "Invoice-TEST.pdf", content: pdfFor("TEST"), contentType: "application/pdf" }],
+      });
+      if (error || !data?.id) return { ...base, ...sums, status: "failed", detail: `The test email was refused (${error?.message ?? "no message id"}).` };
+    } catch (e) {
+      return { ...base, ...sums, status: "failed", detail: `The test email could not be sent (${e instanceof Error ? e.message : String(e)}).` };
+    }
+    return { ...base, ...sums, status: "test_sent", detail: `Sent to ${to}. ${draft.entryIds.length} entries, ${showTime(draft.minutes)}. Nothing was billed.` };
+  }
+
+  // ── From here on things change. ──
   const [invoice] = await db<{ invoice_id: number }>("POST", "invoices", {
     invoice_title: title,
     client_name: client.contact_name?.trim() || client.name,
@@ -266,23 +341,7 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
   const link = await ensurePaymentLink(invoiceId);
   if (!link.ok) return fail(`the payment link could not be made (${[link.error, link.providerCode].filter(Boolean).join(" ")}).`);
 
-  const billed = entries.filter((e) => draft.entryIds.includes(e.id)).sort((a, b) => a.date.localeCompare(b.date));
-  const work = billed.map((e) => ({ day: showDay(e.date), text: e.description?.trim() || "Work on the project", time: showTime(e.duration_minutes) }));
-  const amount = showMoney(draft.amountCents);
-  const clientName = client.contact_name?.trim() || client.name;
-  const pdf = invoicePdf({
-    invoiceId,
-    date: showDay(periodEnd, true),
-    clientName,
-    clientEmail: to,
-    title,
-    work,
-    totalTime: showTime(draft.minutes),
-    hours: String(draft.hours),
-    rate: showMoney(rateCents),
-    total: amount,
-    payUrl: link.url,
-  });
+  const pdf = pdfFor(invoiceId, link.url);
 
   const summary = await summarize(client.name, work);
   const intro = `Here is your invoice for work through ${showDay(periodEnd, true)}. The PDF is attached, and you can pay online with the button below.`;
@@ -311,12 +370,13 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
     // The plain-text body still goes out if rendering fails.
     console.error("[weekly-billing] react-email render failed:", e);
   }
-  const copies = (process.env.BILLING_COPY_TO ?? "").split(",").map((s) => s.trim()).filter((s) => EMAIL.test(s));
+  // Blind copies: the founders, plus anyone named in BILLING_COPY_TO. Never the client's own address twice.
+  const bcc = [...new Set([...copies, ...(process.env.BILLING_COPY_TO ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => EMAIL.test(s))])].filter((s) => s !== to.toLowerCase());
   try {
     const { data, error } = await getResend().emails.send({
       from: FROM,
       to: [to],
-      ...(copies.length ? { bcc: copies } : {}),
+      ...(bcc.length ? { bcc } : {}),
       subject: `Invoice #${invoiceId} from CodeWithAli, work through ${showDay(periodEnd)}`,
       html: html || undefined,
       text,
@@ -351,21 +411,33 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
  */
 export async function runWeeklyBilling(options: RunOptions): Promise<{ periodEnd: string; dry: boolean; results: ClientOutcome[] }> {
   const periodEnd = pacificDay(options.now);
-  const only = options.onlyClientId && /^[0-9a-f-]{36}$/i.test(options.onlyClientId) ? `&id=eq.${options.onlyClientId}` : "";
-  const clients = await db<ClientRow>("GET", `client_accounts?auto_billing=is.true${only}&select=id,name,status,contact_name,contact_email,hourly_rate_cents,company,auto_billing&order=name.asc&limit=${MAX_CLIENTS_PER_RUN}`);
+  const one = options.onlyClientId && /^[0-9a-f-]{36}$/i.test(options.onlyClientId) ? options.onlyClientId : undefined;
+  const test = one && options.testTo ? options.testTo : undefined;
+  // Every client that is switched on; or one named client, switched on or not, for a preview or a test from the app.
+  const which = one ? `id=eq.${one}${options.includeOff || test ? "" : "&auto_billing=is.true"}` : "auto_billing=is.true";
+  const columns = "id,name,status,contact_name,contact_email,hourly_rate_cents,company,auto_billing";
+  let clients: ClientRow[];
+  try {
+    clients = await db<ClientRow>("GET", `client_accounts?${which}&select=${columns},billing_cadence&order=name.asc&limit=${MAX_CLIENTS_PER_RUN}`);
+  } catch (e) {
+    // Before migrations/clients_hub_08.sql there is no cadence column: every client is weekly.
+    if (!(e instanceof UpstreamError) || !/billing_cadence/.test(e.message)) throw e;
+    clients = await db<ClientRow>("GET", `client_accounts?${which}&select=${columns}&order=name.asc&limit=${MAX_CLIENTS_PER_RUN}`);
+  }
+  const copies = options.dry || test ? [] : await founderEmails();
   const results: ClientOutcome[] = [];
   for (const client of clients) {
     try {
-      results.push(await billClient(client, periodEnd, options.dry));
+      results.push(await billClient(client, periodEnd, options.dry, copies, test));
     } catch (e) {
       // Anything unexpected for one client must not stop the others.
       const outcome: ClientOutcome = { clientId: client.id, client: client.name, status: "failed", detail: e instanceof Error ? e.message : String(e) };
       console.error("[weekly-billing] failed for", client.name, e);
-      if (!options.dry) await record(outcome, periodEnd);
+      if (!options.dry && !test) await record(outcome, periodEnd);
       results.push(outcome);
     }
   }
-  if (!options.dry) await alertStudio(periodEnd, results);
+  if (!options.dry && !test) await alertStudio(periodEnd, results);
   return { periodEnd, dry: options.dry, results };
 }
 

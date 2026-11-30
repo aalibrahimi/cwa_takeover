@@ -49,6 +49,51 @@ export function nextBillingRun(now: Date): Date {
   return run;
 }
 
+/** How often a client is billed. The job runs every Friday; this decides which Fridays count for a client. */
+export type Cadence = "weekly" | "biweekly" | "monthly";
+export const CADENCES: Cadence[] = ["weekly", "biweekly", "monthly"];
+
+/**
+ * A cadence from whatever the database holds. Anything unknown, or no value, is weekly.
+ * @param value The stored value.
+ */
+export function asCadence(value: unknown): Cadence {
+  return value === "biweekly" || value === "monthly" ? value : "weekly";
+}
+
+/**
+ * Whether a client is billed on a given Friday.
+ *   weekly     every Friday
+ *   biweekly   a Friday at least 14 days after the last one that was handled (so every other Friday)
+ *   monthly    the last Friday of the month
+ * @param cadence How often the client is billed.
+ * @param friday The day of the run, YYYY-MM-DD.
+ * @param lastHandled The day of the client's last run that sent an invoice or found nothing to bill, or null if there is none.
+ */
+export function isBillingDue(cadence: Cadence, friday: string, lastHandled: string | null): boolean {
+  if (cadence === "weekly") return true;
+  const day = new Date(`${friday}T12:00:00Z`);
+  if (cadence === "monthly") {
+    const next = new Date(day.getTime() + 7 * 86_400_000);
+    return next.getUTCMonth() !== day.getUTCMonth();
+  }
+  if (!lastHandled) return true;
+  return Math.round((day.getTime() - new Date(`${lastHandled}T12:00:00Z`).getTime()) / 86_400_000) >= 14;
+}
+
+/**
+ * The next time a client is actually billed, given how often.
+ * @param now The moment to count from.
+ * @param cadence How often the client is billed.
+ * @param lastHandled The day of the client's last handled run, or null.
+ */
+export function nextBillingRunFor(now: Date, cadence: Cadence, lastHandled: string | null): Date {
+  let run = nextBillingRun(now);
+  // Six Fridays ahead always contains a due one, whatever the cadence.
+  for (let i = 0; i < 6 && !isBillingDue(cadence, run.toISOString().slice(0, 10), lastHandled); i++) run = new Date(run.getTime() + 7 * 86_400_000);
+  return run;
+}
+
 /** What one run would put on the invoice. */
 export interface BillingDraft {
   entryIds: string[];

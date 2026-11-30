@@ -21,6 +21,27 @@ is dropped if the model fails or the answer is too long: the invoice goes out ei
 If anything does not go out (a failure, or a client skipped for a missing email or rate), the job emails
 `unfold@codewithali.com` the same day with the client and the reason.
 
+## How often
+
+Each client has a schedule, set in the app: every Friday, every other Friday, or the last Friday of the
+month. The job still runs every Friday and skips the clients that are not due.
+
+## Copies
+
+The CEO and COO get a blind copy of every invoice the job sends. Their addresses are read from the
+employee table (rank 99 and up). `BILLING_COPY_TO` adds more.
+
+## Trying it from the app
+
+On a client's page, the Automatic billing menu has two things that never bill anyone:
+
+- **Preview the next invoice** works out what the next run would bill and changes nothing.
+- **Send me a test** emails you the invoice and PDF, marked as a test, with no invoice number and no pay
+  button. Nothing is raised, no hours are marked, and the client is not emailed. It can only be sent to
+  the CEO or COO's own address.
+
+These go through `POST /api/billing/run`, which cannot run the real billing.
+
 ## Before it can run
 
 - Run `migrations/billing_auto_01.sql` from the desktop repo in Supabase.

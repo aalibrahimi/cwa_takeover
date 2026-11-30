@@ -12,8 +12,10 @@
  * decision to make, not a test to update.
  */
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { createHash, createHmac } from "node:crypto";
 
 process.env.CRON_SECRET = "c".repeat(32);
+process.env.EMAIL_HMAC_SECRET = "x".repeat(40);
 process.env.STRIPE_SECRET_KEY = "sk_test_fake";
 process.env.SUPABASE_URL = "https://db.example";
 process.env.SUPABASE_SERVICE_ROLE = "service";
@@ -31,7 +33,8 @@ const world = {
   calls: [] as Call[],
   clients: [] as Json[],
   entries: [] as Json[],
-  alreadyRan: false,
+  /** The day of the client's last handled run (YYYY-MM-DD), or null. */
+  lastRun: null as string | null,
   /** How many entries a "mark as billed" call reports. null means all that were asked for. */
   marked: null as number | null,
   mailFail: false,
@@ -58,7 +61,8 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
   if (url.startsWith("https://db.example/rest/v1/")) {
     const table = url.slice("https://db.example/rest/v1/".length).split("?")[0];
     if (method === "GET" && table === "client_accounts") return json(world.clients);
-    if (method === "GET" && table === "billing_runs") return json(world.alreadyRan ? [{ id: "r1" }] : []);
+    if (method === "GET" && table === "billing_runs") return json(world.lastRun ? [{ period_end: world.lastRun }] : []);
+    if (method === "GET" && table === "employee") return json([{ email: "Ali@example.com" }, { email: "hanif@example.com" }, { email: null }]);
     if (method === "GET" && table === "time_entries") return json(world.entries);
     if (method === "GET" && table === "invoices") return json(world.invoice ? [world.invoice] : []);
     if (method === "POST" && table === "invoices") {
@@ -82,15 +86,21 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
 };
 
 let route: { GET: (r: Request) => Promise<Response> };
+let appRoute: { POST: (r: Request) => Promise<Response> };
+/** Today in Pacific time, the way the job names the period. */
+const TODAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+/** A day some days before today, YYYY-MM-DD. */
+const daysBefore = (n: number) => new Date(new Date(`${TODAY}T12:00:00Z`).getTime() - n * 86_400_000).toISOString().slice(0, 10);
 
 beforeAll(async () => {
   globalThis.fetch = fakeFetch as typeof fetch;
   route = await import("../src/app/api/cron/weekly-billing/route");
+  appRoute = await import("../src/app/api/billing/run/route");
 });
 
 beforeEach(() => {
   globalThis.fetch = fakeFetch as typeof fetch;
-  Object.assign(world, { calls: [], clients: [{ ...CLIENT }], entries: [entry("a", "2026-11-24", 183, "Booking calendar"), entry("b", "2026-11-25", 100, "Rate import fix")], alreadyRan: false, marked: null, mailFail: false, stripeFail: false, invoice: null, modelText: '{"summary":"We polished the booking calendar and fixed the rate import."}', modelStatus: 200 });
+  Object.assign(world, { calls: [], clients: [{ ...CLIENT }], entries: [entry("a", "2026-11-24", 183, "Booking calendar"), entry("b", "2026-11-25", 100, "Rate import fix")], lastRun: null, marked: null, mailFail: false, stripeFail: false, invoice: null, modelText: '{"summary":"We polished the booking calendar and fixed the rate import."}', modelStatus: 200 });
 });
 
 /**
@@ -145,6 +155,8 @@ describe("a normal week", () => {
     expect(String(mails[0].body!.text)).toContain("We polished the booking calendar");
     const mail = mails[0].body!;
     expect(mail.to).toEqual(["ibrahim@example.com"]);
+    // The founders get a blind copy of every invoice the job sends.
+    expect(mail.bcc).toEqual(["ali@example.com", "hanif@example.com"]);
     expect(mail.from).toBe("CodeWithAli <mailer@codewithali.com>");
     expect(String(mail.text)).toContain("Booking calendar (3 h 3 min)");
     expect(String(mail.text)).toContain("https://buy.stripe.com/test_1");
@@ -171,7 +183,7 @@ describe("when there is nothing to do", () => {
   });
 
   test("already billed for this period: nothing is written at all", async () => {
-    world.alreadyRan = true;
+    world.lastRun = TODAY;
     const { body } = await run();
     expect(body.results![0].status).toBe("already");
     expect(writes()).toHaveLength(0);
@@ -301,5 +313,89 @@ describe("telling the studio", () => {
     world.stripeFail = true;
     await run("?dry=1");
     expect(mailsTo("unfold@codewithali.com")).toHaveLength(0);
+  });
+});
+
+describe("how often a client is billed", () => {
+  test("every two weeks: skipped the Friday after a run, billed the one after that", async () => {
+    world.clients = [{ ...CLIENT, billing_cadence: "biweekly" }];
+    world.lastRun = daysBefore(7);
+    const first = await run();
+    expect(first.body.results![0].status).toBe("not_due");
+    expect(writes()).toHaveLength(0);
+    world.lastRun = daysBefore(14);
+    expect((await run()).body.results![0].status).toBe("sent");
+  });
+
+  test("a client with no cadence set is weekly", async () => {
+    world.lastRun = daysBefore(7);
+    expect((await run()).body.results![0].status).toBe("sent");
+  });
+});
+
+describe("POST /api/billing/run, from the app", () => {
+  /**
+   * Posts a body signed the way the desktop app signs it.
+   * @param body The body to send.
+   * @param secret The signing secret; pass a wrong one to forge a request.
+   */
+  const ask = async (body: unknown, secret = process.env.EMAIL_HMAC_SECRET!) => {
+    const raw = JSON.stringify(body);
+    const timestamp = new Date().toISOString();
+    const sig = createHmac("sha256", secret).update(`${timestamp}:${createHash("sha256").update(raw).digest("hex")}`).digest("hex");
+    const r = await appRoute.POST(new Request("http://site/api/billing/run", { method: "POST", headers: { authorization: `Bearer ${sig}`, timestamp, "content-type": "application/json" }, body: raw }));
+    const text = await r.text();
+    try {
+      return { status: r.status, body: JSON.parse(text) as { result?: Json; error?: string } };
+    } catch {
+      return { status: r.status, body: { error: text } as { result?: Json; error?: string } };
+    }
+  };
+  const id = CLIENT.id as string;
+
+  test("a forged signature is refused before anything is read", async () => {
+    expect((await ask({ clientId: id, mode: "preview" }, "y".repeat(40))).status).toBe(401);
+    expect(world.calls).toHaveLength(0);
+  });
+
+  test("it cannot run the real billing: only preview and test are accepted", async () => {
+    expect((await ask({ clientId: id, mode: "real" })).status).toBe(400);
+    expect((await ask({ clientId: id })).status).toBe(400);
+    expect((await ask({ clientId: "not-an-id", mode: "preview" })).status).toBe(400);
+    expect(writes()).toHaveLength(0);
+  });
+
+  test("a preview works out the total and changes nothing", async () => {
+    const r = await ask({ clientId: id, mode: "preview" });
+    expect(r.status).toBe(200);
+    expect(r.body.result).toMatchObject({ status: "would_send", minutes: 283, amountCents: 16520 });
+    expect(writes()).toHaveLength(0);
+  });
+
+  test("a test emails a founder the invoice and bills nothing", async () => {
+    const r = await ask({ clientId: id, mode: "test", to: "ALI@example.com" });
+    expect(r.status).toBe(200);
+    expect(r.body.result).toMatchObject({ status: "test_sent", amountCents: 16520 });
+    const mails = to("api.resend.com");
+    expect(mails).toHaveLength(1);
+    expect(mails[0].body!.to).toEqual(["ali@example.com"]);
+    expect(String(mails[0].body!.subject)).toStartWith("[Test]");
+    expect((mails[0].body!.attachments as { filename: string }[])[0].filename).toBe("Invoice-TEST.pdf");
+    // Nothing raised, marked, linked or recorded, and the client heard nothing.
+    expect(world.calls.filter((c) => c.url.startsWith("https://db.example") && c.method !== "GET")).toHaveLength(0);
+    expect(to("api.stripe.com")).toHaveLength(0);
+    expect(mailsTo("ibrahim@example.com")).toHaveLength(0);
+  });
+
+  test("a test can only go to a founder's own address", async () => {
+    const r = await ask({ clientId: id, mode: "test", to: "ibrahim@example.com" });
+    expect(r.status).toBe(403);
+    expect(to("api.resend.com")).toHaveLength(0);
+    expect((await ask({ clientId: id, mode: "test" })).status).toBe(400);
+  });
+
+  test("a test works for a client with no contact email yet", async () => {
+    world.clients = [{ ...CLIENT, contact_email: null }];
+    expect((await ask({ clientId: id, mode: "test", to: "ali@example.com" })).body.result).toMatchObject({ status: "test_sent" });
   });
 });
