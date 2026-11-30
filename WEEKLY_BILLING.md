@@ -1,0 +1,52 @@
+# Weekly billing
+
+Every Friday at 23:00 UTC (3 PM Pacific in winter, 4 PM in summer) the site bills each client that has
+**Automatic billing** switched on in the Takeover desktop app. Nobody presses anything.
+
+For each of those clients it:
+
+1. gathers the billable hours that are not on an invoice yet, up to and including that Friday
+2. raises the invoice at the client's hourly rate and marks those hours as billed
+3. makes the Stripe payment link
+4. emails the client the invoice, with the PDF attached, the pay button, and the list of work it covers
+5. adds it to the client's timeline and records the run in `billing_runs`
+
+No billable hours means no invoice and no email. The list of work in the email is the logged entries'
+own descriptions, so write them the way you would want a client to read them.
+
+## Before it can run
+
+- Run `migrations/billing_auto_01.sql` from the desktop repo in Supabase.
+- The site's environment needs `CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE`,
+  `STRIPE_SECRET_KEY` and `RESEND_API_KEY`. These are the ones the other routes already use.
+- Optional: `BILLING_COPY_TO`, a comma-separated list of addresses that get a blind copy of every
+  invoice the job sends. Worth setting while this is new.
+- A client is billed only when it is switched on, marked Active, and has a contact email and an hourly rate.
+
+## Checking it by hand
+
+A dry run works out what would be billed and changes nothing:
+
+```
+curl -H "Authorization: Bearer $CRON_SECRET" "https://<the site>/api/cron/weekly-billing?dry=1"
+```
+
+Add `&client=<the client's id>` to look at one client. Without `dry=1` the same address does the real
+thing, at once, for every client that is switched on.
+
+## When something fails
+
+| What happened | What the job does |
+| --- | --- |
+| No contact email, no rate, or not Active | Skips the client and records why. |
+| Total under $0.50 | Skips. The hours stay unbilled for next week. |
+| The hours were invoiced by something else in the same moment | Removes the invoice it just made. Sends nothing. |
+| Only some hours could be marked | Keeps the invoice, sends nothing, records it as failed. Check the invoice. |
+| Stripe could not make the link | Keeps the invoice and its hours, sends nothing, records it as failed. |
+| The email was refused | Same: the invoice stays, nothing is retried. Send it from the app. |
+
+A failed run shows on the client's page in the app and under "Needs you" on Home. Hours are marked the
+moment the invoice exists, so a failure never leads to the same hours being billed twice.
+
+The code is in `src/lib/billing/` and `src/app/api/cron/weekly-billing/`. The tests are in
+`tests/weekly-billing.test.ts`.
