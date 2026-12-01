@@ -1,6 +1,7 @@
 /**
- * Tasks: yours or everyone's, with the open ones first. A task can be ticked off here, and a new one can be
- * given to yourself or to someone else, which is what sends them a notification.
+ * Tasks: yours or everyone's, with the open ones first. Each says what it is for: a client, one of a
+ * client's projects, or the company. A task can be ticked off here, and a new one can be given to yourself
+ * or to someone else, which is what sends them a notification.
  */
 
 "use client";
@@ -8,7 +9,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { getAppSupabase } from "@/lib/appSupabase";
 import { Card, Empty, Glyph, label, localDay, type GlyphName } from "./kit";
-import { dueAt, isMine, type Data, type Me, type Task } from "./data";
+import { dueAt, isMine, placeOf, type Client, type Data, type Me, type Project, type Task } from "./data";
 
 const PRIORITY: Record<string, { glyph: GlyphName; tone: string; order: number; word: string }> = {
   high: { glyph: "up", tone: "text-red-500", order: 3, word: "High priority" },
@@ -36,8 +37,9 @@ function dueText(t: Task): { text: string; late: boolean } {
  * @param me The signed-in person.
  * @param onChanged Called after the task was changed, to read the list again.
  * @param showPeople True to say who the task is for, in the list of everyone's tasks.
+ * @param place What the task is for ("Company", or the client and project). Left out to say nothing.
  */
-export function TaskRow({ task, me, onChanged, showPeople = false }: { task: Task; me: Me; onChanged: () => void; showPeople?: boolean }) {
+export function TaskRow({ task, me, onChanged, showPeople = false, place = "" }: { task: Task; me: Me; onChanged: () => void; showPeople?: boolean; place?: string }) {
   const supabase = getAppSupabase();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -62,9 +64,9 @@ export function TaskRow({ task, me, onChanged, showPeople = false }: { task: Tas
       </button>
       <span className="min-w-0 flex-1">
         <span className={`block text-sm leading-snug ${done ? "text-neutral-500 line-through" : "text-white"}`}>{task.title}</span>
-        {(due.text || from || people) && (
+        {(due.text || from || people || place) && (
           <span className="mt-0.5 block text-xs text-neutral-500">
-            {[due.text && !done ? due.text : "", people, from].filter(Boolean).map((part, i) => (
+            {[due.text && !done ? due.text : "", place, people, from].filter(Boolean).map((part, i) => (
               <span key={part} className={i === 0 && due.late && !done ? "text-amber-400" : ""}>
                 {i > 0 ? " · " : ""}
                 {part}
@@ -87,15 +89,19 @@ export function TaskRow({ task, me, onChanged, showPeople = false }: { task: Tas
 /**
  * The form that adds a task and gives it to someone.
  * @param me The signed-in person.
+ * @param clients Every client, for choosing what the task is for.
+ * @param projects Every project, listed under its client.
  * @param onAdded Called once the task is saved.
  */
-function AddTask({ me, onAdded }: { me: Me; onAdded: () => void }) {
+function AddTask({ me, clients, projects, onAdded }: { me: Me; clients: Client[]; projects: Project[]; onAdded: () => void }) {
   const supabase = getAppSupabase();
   const [people, setPeople] = useState<string[]>([me.username]);
   const [title, setTitle] = useState("");
   const [to, setTo] = useState(me.username);
   const [due, setDue] = useState("");
   const [priority, setPriority] = useState("medium");
+  // What the task is for: "" for the company, a client's id, or "<client>/<project>".
+  const [place, setPlace] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -117,17 +123,34 @@ function AddTask({ me, onAdded }: { me: Me; onAdded: () => void }) {
     if (!text) return;
     setBusy(true);
     setError("");
-    const { error: failed } = await supabase.from("cwa_todos").insert({ title: text, description: "", label: "Personal", status: "to-do", priority, priorityOrder: PRIORITY[priority].order, assignee: [to], deadline: due, company: "CodeWithAli", assigned_by: me.username, completed_at: null });
+    const [clientId, projectId] = place.split("/");
+    // The client and project are only sent for a client task, so a company task saves on any database.
+    const { error: failed } = await supabase.from("cwa_todos").insert({ title: text, description: "", label: clientId ? "Client" : "Personal", status: "to-do", priority, priorityOrder: PRIORITY[priority].order, assignee: [to], deadline: due, company: "CodeWithAli", assigned_by: me.username, completed_at: null, ...(clientId ? { client_id: clientId, ...(projectId ? { client_project_id: projectId } : {}) } : {}) });
     setBusy(false);
-    if (failed) return setError(failed.message);
+    if (failed) return setError(/client_id|client_project_id/.test(failed.message) ? "Tasks can't be given a client yet. Run migrations/tasks_01_clients.sql in Supabase." : failed.message);
     setTitle("");
     setDue("");
     onAdded();
   };
   const field = "h-11 border border-neutral-800 bg-black px-3 text-base text-white outline-none focus:border-red-700";
   return (
-    <form onSubmit={add} className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1fr)_11rem_8rem_10rem_auto]">
+    <form onSubmit={add} className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1fr)_13rem_11rem_8rem_10rem_auto]">
       <input aria-label="New task" placeholder="Add a task" value={title} onChange={(e) => setTitle(e.target.value)} className={`${field} col-span-2 lg:col-span-1`} />
+      <select aria-label="What it is for" value={place} onChange={(e) => setPlace(e.target.value)} className={`${field} col-span-2 lg:col-span-1`}>
+        <option value="">Company (not for a client)</option>
+        {clients.map((c) => [
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>,
+          ...projects
+            .filter((p) => p.client_id === c.id && p.status !== "done")
+            .map((p) => (
+              <option key={p.id} value={`${c.id}/${p.id}`}>
+                {c.name} · {p.name}
+              </option>
+            )),
+        ])}
+      </select>
       <select aria-label="Give it to" value={to} onChange={(e) => setTo(e.target.value)} className={field}>
         {people.map((p) => (
           <option key={p} value={p}>
@@ -145,7 +168,7 @@ function AddTask({ me, onAdded }: { me: Me; onAdded: () => void }) {
         <Glyph name="plus" />
         Add
       </button>
-      {error && <p role="alert" className="col-span-2 text-sm text-red-400 lg:col-span-5">{error}</p>}
+      {error && <p role="alert" className="col-span-2 text-sm text-red-400 lg:col-span-6">{error}</p>}
     </form>
   );
 }
@@ -172,7 +195,7 @@ export function Tasks({ me, data }: { me: Me; data: Data }) {
   return (
     <div className="flex flex-col gap-3 p-3 lg:gap-4 lg:p-6">
       <Card>
-        <AddTask me={me} onAdded={data.reload} />
+        <AddTask me={me} clients={data.clients} projects={data.projects} onAdded={data.reload} />
       </Card>
       <div role="tablist" aria-label="Whose tasks" className="flex self-start border border-neutral-800">
         {(["mine", "all"] as const).map((w) => (
@@ -184,7 +207,7 @@ export function Tasks({ me, data }: { me: Me; data: Data }) {
       <div className="grid gap-3 lg:grid-cols-3 lg:items-start lg:gap-4">
         {groups.map((g) => (
           <Card key={g.name} flush title={`${g.name} · ${g.rows.length}`}>
-            {g.rows.length === 0 ? <Empty>{g.name === "Done lately" ? "Nothing finished yet." : "Nothing here."}</Empty> : <ul className="divide-y divide-neutral-900">{g.rows.map((t) => <TaskRow key={t.todo_id} task={t} me={me} onChanged={data.reload} showPeople={whose === "all"} />)}</ul>}
+            {g.rows.length === 0 ? <Empty>{g.name === "Done lately" ? "Nothing finished yet." : "Nothing here."}</Empty> : <ul className="divide-y divide-neutral-900">{g.rows.map((t) => <TaskRow key={t.todo_id} task={t} me={me} onChanged={data.reload} showPeople={whose === "all"} place={placeOf(t, data.clients, data.projects)} />)}</ul>}
           </Card>
         ))}
       </div>

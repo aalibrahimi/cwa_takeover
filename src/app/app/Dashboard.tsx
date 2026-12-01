@@ -8,7 +8,7 @@
 
 import { useMemo } from "react";
 import { Card, Empty, Glyph, Quiet, Stat, daysAgo, hours, label, localDay, money, when } from "./kit";
-import { amount, daysCovered, dueAt, isMine, madeAt, sumsFor, type Data, type Me } from "./data";
+import { amount, daysCovered, dueAt, isMine, madeAt, placeOf, sumsFor, type Data, type Me } from "./data";
 import { TaskRow } from "./Tasks";
 import { updateGlyph } from "./Updates";
 import type { View } from "./page";
@@ -129,7 +129,7 @@ export function Dashboard({ me, data, go }: { me: Me; data: Data; go: (view: Vie
         ) : (
           <ul className="divide-y divide-neutral-900">
             {mine.slice(0, 6).map((t) => (
-              <TaskRow key={t.todo_id} task={t} me={me} onChanged={data.reload} />
+              <TaskRow key={t.todo_id} task={t} me={me} onChanged={data.reload} place={placeOf(t, clients, data.projects)} />
             ))}
           </ul>
         )}

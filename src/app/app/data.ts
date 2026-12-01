@@ -55,6 +55,16 @@ export interface Task {
   assigned_by: string | null;
   created_at: string;
   completed_at: string | null;
+  /** The client the task is for, or null for a company task. Absent until migrations/tasks_01_clients.sql is run. */
+  client_id?: string | null;
+  /** The client's project the task is for, or null for none. */
+  client_project_id?: string | null;
+}
+export interface Project {
+  id: string;
+  client_id: string;
+  name: string;
+  status: string;
 }
 export interface Update {
   id: string;
@@ -80,6 +90,8 @@ export interface Data {
   invoices: Invoice[];
   entries: Entry[];
   tasks: Task[];
+  /** Every client's projects. Empty until the projects table exists. */
+  projects: Project[];
   updates: Update[];
   /** Null until Stripe has answered. */
   wallet: Wallet | null;
@@ -114,6 +126,20 @@ export const dueAt = (t: Task): Date | null => {
   const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T23:59:59` : raw);
   return Number.isNaN(d.getTime()) ? null : d;
 };
+/**
+ * What a task is for, in words: "Company" for anything that is not client work, or "Revora" or
+ * "Revora · Booking API". A task whose client has been removed reads as a company task.
+ * @param t The task.
+ * @param clients Every client.
+ * @param projects Every project.
+ */
+export const placeOf = (t: Task, clients: Client[], projects: Project[]): string => {
+  const client = t.client_id ? clients.find((c) => c.id === t.client_id) : undefined;
+  if (!client) return "Company";
+  const project = t.client_project_id ? projects.find((p) => p.id === t.client_project_id && p.client_id === client.id) : undefined;
+  return project ? `${client.name} · ${project.name}` : client.name;
+};
+
 /**
  * Whether a task is given to a person.
  * @param t The task.
@@ -183,7 +209,7 @@ export function sumsFor(client: Client, invoices: Invoice[], entries: Entry[]): 
  */
 export function useData(token: string): Data {
   const supabase = getAppSupabase();
-  const [state, setState] = useState<Omit<Data, "reload" | "wallet">>({ clients: [], invoices: [], entries: [], tasks: [], updates: [], problems: [], loading: true });
+  const [state, setState] = useState<Omit<Data, "reload" | "wallet">>({ clients: [], invoices: [], entries: [], tasks: [], projects: [], updates: [], problems: [], loading: true });
   const [wallet, setWallet] = useState<Wallet | null>(null);
 
   const reload = useCallback(() => {
@@ -193,9 +219,11 @@ export function useData(token: string): Data {
       supabase.from("client_accounts").select("*").order("name"),
       supabase.from("invoices").select("*"),
       supabase.from("time_entries").select("client_id, date, start_time, duration_minutes, is_billable, invoice_id").not("client_id", "is", null).gte("date", localDay(since)),
-      supabase.from("cwa_todos").select("todo_id, title, status, priority, assignee, deadline, assigned_by, created_at, completed_at").order("created_at", { ascending: false }).limit(300),
+      // Every column, so tasks still load on a database where they cannot be given a client yet.
+      supabase.from("cwa_todos").select("*").order("created_at", { ascending: false }).limit(300),
       supabase.from("notifications").select("id, created_at, kind, title, body").order("created_at", { ascending: false }).limit(80),
-    ]).then(([clients, invoices, entries, tasks, updates]) => {
+      supabase.from("client_projects").select("id, client_id, name, status"),
+    ]).then(([clients, invoices, entries, tasks, updates, projects]) => {
       const problems: string[] = [];
       /**
        * Notes a read that failed, in plain words.
@@ -214,7 +242,10 @@ export function useData(token: string): Data {
         clients: (clients.data ?? []) as Client[],
         invoices: (invoices.data ?? []) as Invoice[],
         entries: (entries.data ?? []) as Entry[],
-        tasks: (tasks.data ?? []) as Task[],
+        // An archived task was set aside on the desktop: it is not open work, so the phone leaves it out.
+        tasks: ((tasks.data ?? []) as Task[]).filter((t) => t.status !== "archived"),
+        // A missing projects table is not a problem to report: there are simply no projects yet.
+        projects: (projects.data ?? []) as Project[],
         updates: (updates.data ?? []) as Update[],
         problems,
         loading: false,
