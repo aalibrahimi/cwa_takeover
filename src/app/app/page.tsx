@@ -23,21 +23,6 @@ import { getAppSupabase } from "@/lib/appSupabase";
 const FOUNDER_RANK = 99;
 /** The founders' roles by name, as the desktop app knows them. Either the rank or the role lets a founder in. */
 const FOUNDER_ROLES = ["ceo", "coo"];
-/** Where this phone keeps its PIN (as a salted hash, never the digits) and its count of wrong tries. */
-const PIN_KEY = "takeover-phone-pin";
-const PIN_TRIES_KEY = "takeover-phone-pin-tries";
-/** Wrong PINs allowed before the phone is signed out and the password is needed again. */
-const MAX_PIN_TRIES = 5;
-
-/**
- * A PIN as a salted hash, so the digits themselves are never stored.
- * @param pin The digits.
- * @param salt What to mix in: the signed-in person's id, so the same PIN hashes differently for each person.
- */
-async function hashPin(pin: string, salt: string): Promise<string> {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${pin}`));
-  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
-}
 type Tab = "updates" | "clients" | "chat";
 interface Me {
   username: string;
@@ -99,8 +84,6 @@ export default function PhoneApp() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("updates");
   const [openChat, setOpenChat] = useState<string | null>(null);
-  // False until this phone's PIN has been entered (or set) since the app was opened.
-  const [unlocked, setUnlocked] = useState(false);
   // Why someone was turned away, said on the closed screen so it can be fixed without guessing.
   const [why, setWhy] = useState("");
 
@@ -149,9 +132,6 @@ export default function PhoneApp() {
     );
   }
 
-  // Signed in, and a founder. The PIN is this phone's own lock on top of that: set once, asked each time the app opens.
-  if (!unlocked) return <PinLock userId={session.user.id} onUnlocked={() => setUnlocked(true)} onGiveUp={() => void supabase.auth.signOut()} />;
-
   return (
     <div className="mx-auto flex h-dvh max-w-xl flex-col bg-black text-white">
       <header className="flex items-center justify-between border-b border-neutral-800 px-5 pb-3 pt-[calc(env(safe-area-inset-top)+0.875rem)]">
@@ -188,104 +168,40 @@ function Centered({ children }: { children: ReactNode }) {
 }
 
 /**
- * This phone's PIN. The first time, you choose one; after that it is asked every time the app is opened, so
- * the password is only typed once per phone. It is a lock on a phone that is already signed in, not a way to
- * sign in: the digits never leave the phone, only a salted hash is kept, and five wrong tries sign the phone
- * out so the password is needed again.
- * @param userId The signed-in person's id, mixed into the hash.
- * @param onUnlocked Called once the right PIN is entered or a new one is set.
- * @param onGiveUp Called after too many wrong tries, or when the person chooses to sign out.
+ * The sign-in form: your email and your PIN. The PIN is checked by the site, which then signs this phone in
+ * as you. The password still works, behind "Use my password".
  */
-function PinLock({ userId, onUnlocked, onGiveUp }: { userId: string; onUnlocked: () => void; onGiveUp: () => void }) {
-  const [saved] = useState(() => {
-    try {
-      return localStorage.getItem(PIN_KEY);
-    } catch {
-      return null;
-    }
-  });
-  const [pin, setPin] = useState("");
-  const [first, setFirst] = useState("");
-  const [note, setNote] = useState("");
-  const setting = !saved;
-
-  /**
-   * Checks the PIN, or saves a new one once it has been typed twice.
-   * @param e The form's submit event.
-   */
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!/^\d{4,8}$/.test(pin)) return setNote("Use 4 to 8 digits.");
-    const hash = await hashPin(pin, userId);
-    if (setting) {
-      if (!first) {
-        setFirst(pin);
-        setPin("");
-        return setNote("");
-      }
-      if (first !== pin) {
-        setFirst("");
-        setPin("");
-        return setNote("Those two did not match. Start again.");
-      }
-      localStorage.setItem(PIN_KEY, hash);
-      localStorage.removeItem(PIN_TRIES_KEY);
-      return onUnlocked();
-    }
-    if (hash === saved) {
-      localStorage.removeItem(PIN_TRIES_KEY);
-      return onUnlocked();
-    }
-    const tries = Number(localStorage.getItem(PIN_TRIES_KEY) ?? 0) + 1;
-    if (tries >= MAX_PIN_TRIES) {
-      // Too many wrong tries: forget the PIN and the sign-in. The password is needed again.
-      localStorage.removeItem(PIN_KEY);
-      localStorage.removeItem(PIN_TRIES_KEY);
-      return onGiveUp();
-    }
-    localStorage.setItem(PIN_TRIES_KEY, String(tries));
-    setPin("");
-    setNote(`Wrong PIN. ${MAX_PIN_TRIES - tries} ${MAX_PIN_TRIES - tries === 1 ? "try" : "tries"} left before you are signed out.`);
-  };
-
-  return (
-    <form onSubmit={submit} className="mx-auto flex h-dvh max-w-sm flex-col justify-center gap-4 bg-black px-6">
-      <p className="flex items-center gap-2 text-sm font-semibold text-white">
-        <span aria-hidden className="inline-block h-2.5 w-2.5 bg-red-700" />
-        Takeover
-      </p>
-      <h1 className="text-3xl font-semibold tracking-tight text-white">{setting ? (first ? "Type it again" : "Choose a PIN") : "Enter your PIN"}</h1>
-      {setting && !first && <p className="text-sm text-neutral-400">You will be asked for it each time you open the app on this phone, in place of your password.</p>}
-      <input aria-label="PIN" autoFocus type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="off" maxLength={8} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} className="w-full border border-neutral-700 bg-neutral-950 px-3 py-3 text-center text-2xl tracking-[0.5em] text-white outline-none focus:border-red-700" />
-      {note && <p role="alert" className="text-sm text-red-400">{note}</p>}
-      <button type="submit" className="bg-red-700 py-3 text-base font-semibold text-white">
-        {setting ? (first ? "Save PIN" : "Next") : "Unlock"}
-      </button>
-      <button type="button" onClick={onGiveUp} className="text-sm text-neutral-500 underline underline-offset-4">
-        Sign out and use the password
-      </button>
-    </form>
-  );
-}
-
-/** The sign-in form: the same email and password as the desktop app. */
 function SignIn() {
   const supabase = getAppSupabase();
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [secret, setSecret] = useState("");
+  const [usePassword, setUsePassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   /**
-   * Signs in.
+   * Signs in, with the PIN or with the password.
    * @param e The form's submit event.
    */
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError("");
-    const { error: failed } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    setBusy(false);
-    if (failed) setError(/invalid login/i.test(failed.message) ? "That email and password don't match." : failed.message);
+    try {
+      if (usePassword) {
+        const { error: failed } = await supabase.auth.signInWithPassword({ email: email.trim(), password: secret });
+        if (failed) setError(/invalid login/i.test(failed.message) ? "That email and password don't match." : failed.message);
+        return;
+      }
+      const res = await fetch("/api/app/pin-login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: email.trim(), pin: secret }) });
+      const answer = (await res.json()) as { tokenHash?: string; error?: string };
+      if (!res.ok || !answer.tokenHash) return setError(answer.error ?? "Sign-in failed.");
+      const { error: failed } = await supabase.auth.verifyOtp({ token_hash: answer.tokenHash, type: "magiclink" });
+      if (failed) setError(failed.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign-in failed.");
+    } finally {
+      setBusy(false);
+    }
   };
   const field = "w-full border border-neutral-700 bg-neutral-950 px-3 py-3 text-base text-white outline-none focus:border-red-700";
   return (
@@ -300,12 +216,27 @@ function SignIn() {
         <input className={field} type="email" autoComplete="username" inputMode="email" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} />
       </label>
       <label className="flex flex-col gap-1.5">
-        <span className={label}>Password</span>
-        <input className={field} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        <span className={label}>{usePassword ? "Password" : "PIN"}</span>
+        {usePassword ? (
+          <input className={field} type="password" autoComplete="current-password" required value={secret} onChange={(e) => setSecret(e.target.value)} />
+        ) : (
+          <input className={`${field} text-center text-2xl tracking-[0.5em]`} type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="off" maxLength={8} required value={secret} onChange={(e) => setSecret(e.target.value.replace(/\D/g, ""))} />
+        )}
       </label>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       <button type="submit" disabled={busy} className="bg-red-700 py-3 text-base font-semibold text-white disabled:opacity-60">
         {busy ? "Signing in" : "Sign in"}
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setUsePassword((p) => !p);
+          setSecret("");
+          setError("");
+        }}
+        className="text-sm text-neutral-500 underline underline-offset-4"
+      >
+        {usePassword ? "Use my PIN" : "Use my password"}
       </button>
     </form>
   );
