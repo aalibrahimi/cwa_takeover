@@ -1,5 +1,5 @@
 /**
- * Chat: the General channel and your direct messages. The list shows each conversation's last message. On a
+ * Chat: the General channel and your direct messages, with pictures. The list shows each conversation's last message. On a
  * wide screen the list and the open conversation sit side by side; on a phone the conversation takes the screen.
  */
 
@@ -16,7 +16,41 @@ interface Message {
   created_at: string;
   message: string;
   dm_group?: string | null;
+  image_urls?: string[] | null;
 }
+/** A picture chosen but not sent yet. */
+interface Picked {
+  id: string;
+  file: File;
+  preview: string;
+}
+
+/** The bucket the desktop app keeps chat attachments in. */
+const CHAT_BUCKET = "chat-images";
+/** The most pictures one message can carry, and the largest one allowed, as on the desktop. */
+const MAX_PICTURES = 6;
+const MAX_BYTES = 24 * 1024 * 1024;
+const PICTURE_LINE = /^https?:\/\/\S+\.(png|jpe?g|gif|webp|avif|heic)(\?\S*)?$/i;
+
+/**
+ * The pictures in a message: the ones in its own column, and any picture address written as a line of the
+ * message (the desktop app writes both, so a message survives a database without the column).
+ * @param m The message.
+ */
+const picturesOf = (m: Message): string[] => [...new Set([...(m.image_urls ?? []), ...(m.message ?? "").split("\n").map((l) => l.trim()).filter((l) => PICTURE_LINE.test(l))])];
+/**
+ * A message's words with the reply marker and the picture addresses taken out.
+ * @param m The message.
+ */
+const textOf = (m: Message): string => {
+  const shown = new Set(m.image_urls ?? []);
+  return (m.message ?? "")
+    .replace(/\{reply:[^}]*\}/g, "")
+    .split("\n")
+    .filter((l) => !PICTURE_LINE.test(l.trim()) && !shown.has(l.trim()))
+    .join("\n")
+    .trim();
+};
 
 /**
  * A chat message as plain words: the reply marker is dropped, and a line that is only a picture's address reads as "[image]".
@@ -108,7 +142,8 @@ export function Chat({ me, open, onOpen }: { me: Me; open: string | null; onOpen
 }
 
 /**
- * One conversation: its last 80 messages, new ones as they arrive, and a box to reply.
+ * One conversation: its last 80 messages with their pictures, new ones as they arrive, and a box to reply
+ * with words, pictures or both. Pictures can be chosen, or pasted on a computer.
  * @param me The signed-in person.
  * @param group "General", or a direct-message group's name.
  * @param onBack Goes back to the list.
@@ -121,10 +156,13 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [picked, setPicked] = useState<Picked[]>([]);
   const end = useRef<HTMLDivElement>(null);
+  const chooser = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
-    let q = supabase.from(table).select("msg_id, sent_by, created_at, message").order("msg_id", { ascending: false }).limit(80);
+    // Every column, so a database without the pictures column still answers.
+    let q = supabase.from(table).select("*").order("msg_id", { ascending: false }).limit(80);
     if (!general) q = q.eq("dm_group", group);
     const { data, error: failed } = await q;
     if (failed) setError(failed.message);
@@ -149,24 +187,83 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
     end.current?.scrollIntoView({ block: "end" });
   }, [count]);
 
+  // The previews are held by the browser until they are let go.
+  const held = useRef<Picked[]>([]);
+  held.current = picked;
+  useEffect(() => {
+    return () => {
+      for (const p of held.current) URL.revokeObjectURL(p.preview);
+    };
+  }, []);
+
   /**
-   * Sends the reply.
+   * Adds pictures to the message being written. Anything that is not a picture, or is too large, is left out and said.
+   * @param files The files chosen, pasted or dropped.
+   */
+  const pick = (files: File[]) => {
+    const pictures = files.filter((f) => f.type.startsWith("image/"));
+    const fits = pictures.filter((f) => f.size <= MAX_BYTES);
+    const room = Math.max(0, MAX_PICTURES - picked.length);
+    const taken = fits.slice(0, room);
+    const notes: string[] = [];
+    if (pictures.length < files.length) notes.push("Only pictures can be sent from here.");
+    if (fits.length < pictures.length) notes.push("A picture over 24 MB was left out.");
+    if (fits.length > room) notes.push(`A message can carry ${MAX_PICTURES} pictures.`);
+    setError(notes.join(" "));
+    if (taken.length) setPicked((now) => [...now, ...taken.map((file) => ({ id: crypto.randomUUID(), file, preview: URL.createObjectURL(file) }))]);
+  };
+  /**
+   * Takes a picture back out of the message being written.
+   * @param id The picture.
+   */
+  const unpick = (id: string) =>
+    setPicked((now) => {
+      const gone = now.find((p) => p.id === id);
+      if (gone) URL.revokeObjectURL(gone.preview);
+      return now.filter((p) => p.id !== id);
+    });
+
+  /**
+   * Uploads one picture to the same place, under the same kind of name, as the desktop app.
+   * @param file The picture.
+   * @returns Its public address.
+   * @throws When the upload is refused.
+   */
+  const upload = async (file: File): Promise<string> => {
+    const safe = (v: string) => v.replace(/[^a-z0-9]/gi, "-").toLowerCase();
+    const name = (file.name || "photo.jpg").replace(/[^a-zA-Z0-9.\-_]/g, "-").slice(0, 80);
+    const key = `${safe(group)}/${safe(me.username)}-${Date.now()}-${Math.floor(Math.random() * 1e4)}-${name}`;
+    const { error: failed } = await supabase.storage.from(CHAT_BUCKET).upload(key, file, { cacheControl: "3600", upsert: false, contentType: file.type || undefined });
+    if (failed) throw new Error(`A picture could not be uploaded: ${failed.message}`);
+    return supabase.storage.from(CHAT_BUCKET).getPublicUrl(key).data.publicUrl;
+  };
+
+  /**
+   * Sends the reply: the pictures are uploaded first, then the message is written.
    * @param e The form's submit event.
    */
   const send = async (e: FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text) return;
+    if (!text && picked.length === 0) return;
     setSending(true);
     setError("");
-    // The same row the desktop app writes.
-    const row: Record<string, unknown> = { sent_by: me.username, message: text, userAvatar: me.avatar, reply_to: null, reactions: {}, read_by: [me.username], company: "CodeWithAli", image_urls: null };
-    if (!general) row.dm_group = group;
-    const { error: failed } = await supabase.from(table).insert(row);
-    setSending(false);
-    if (failed) return setError(failed.message);
-    setDraft("");
-    void load();
+    try {
+      const urls = await Promise.all(picked.map((p) => upload(p.file)));
+      // The same row the desktop app writes: the picture addresses go in their own column and on lines of the message.
+      const row: Record<string, unknown> = { sent_by: me.username, message: [text, ...urls].filter(Boolean).join("\n"), userAvatar: me.avatar, reply_to: null, reactions: {}, read_by: [me.username], company: "CodeWithAli", image_urls: urls.length ? urls : null };
+      if (!general) row.dm_group = group;
+      const { error: failed } = await supabase.from(table).insert(row);
+      if (failed) throw new Error(failed.message);
+      for (const p of picked) URL.revokeObjectURL(p.preview);
+      setPicked([]);
+      setDraft("");
+      void load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The message could not be sent.");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -191,19 +288,64 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
                   {when(m.created_at)}
                 </span>
               )}
-              <span className={`max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-snug lg:max-w-[60%] ${mine ? "bg-red-900/50 text-white" : "bg-neutral-900 text-neutral-100"}`}>{words(m.message) || "[attachment]"}</span>
+              {picturesOf(m).length > 0 && (
+                <span className={`mb-1 grid max-w-[85%] gap-1 lg:max-w-[60%] ${picturesOf(m).length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
+                  {picturesOf(m).map((url) => (
+                    <a key={url} href={url} target="_blank" rel="noreferrer" className="block border border-neutral-800 bg-neutral-950">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- chat pictures come from storage at any size; the plain element keeps their own shape */}
+                      <img src={url} alt={`Picture from ${m.sent_by}`} loading="lazy" onLoad={() => end.current?.scrollIntoView({ block: "end" })} className="max-h-72 w-full object-cover" />
+                    </a>
+                  ))}
+                </span>
+              )}
+              {(textOf(m) || picturesOf(m).length === 0) && <span className={`max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-snug lg:max-w-[60%] ${mine ? "bg-red-900/50 text-white" : "bg-neutral-900 text-neutral-100"}`}>{textOf(m) || "[attachment]"}</span>}
             </div>
           );
         })}
         <div ref={end} />
       </div>
       {error && <p role="alert" className="px-4 pb-2 text-sm text-red-400">{error}</p>}
+      {picked.length > 0 && (
+        <ul aria-label="Pictures to send" className="flex gap-2 overflow-x-auto border-t border-neutral-900 px-3 pt-3">
+          {picked.map((p) => (
+            <li key={p.id} className="relative h-20 w-20 shrink-0 border border-neutral-800">
+              {/* eslint-disable-next-line @next/next/no-img-element -- a local preview of a file not uploaded yet */}
+              <img src={p.preview} alt={p.file.name || "Picture to send"} className="h-full w-full object-cover" />
+              <button type="button" aria-label={`Remove ${p.file.name || "picture"}`} disabled={sending} onClick={() => unpick(p.id)} className="absolute right-0 top-0 flex h-6 w-6 items-center justify-center bg-black/80 text-white">
+                <Glyph name="close" size={11} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <form onSubmit={send} className="flex items-end gap-2 border-t border-neutral-900 px-3 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+        <input
+          ref={chooser}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            pick([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
+        <button type="button" aria-label="Add pictures" disabled={sending || picked.length >= MAX_PICTURES} onClick={() => chooser.current?.click()} className="flex h-11 w-11 shrink-0 items-center justify-center border border-neutral-800 text-neutral-300 hover:text-white disabled:opacity-40">
+          <Glyph name="picture" size={17} />
+        </button>
         <textarea
           aria-label="Message"
           rows={1}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={(e) => {
+            // A picture on the clipboard is added to the message; pasted words go in as usual.
+            const files = [...e.clipboardData.files];
+            if (files.length) {
+              e.preventDefault();
+              pick(files);
+            }
+          }}
           onKeyDown={(e) => {
             // Enter sends on a keyboard; Shift and Enter makes a new line.
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia("(pointer: fine)").matches) {
@@ -214,8 +356,8 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
           placeholder="Message"
           className="max-h-32 min-h-11 flex-1 resize-none border border-neutral-800 bg-neutral-950 px-3 py-2.5 text-base text-white outline-none focus:border-red-700"
         />
-        <button type="submit" disabled={sending || !draft.trim()} className="h-11 bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-40">
-          Send
+        <button type="submit" disabled={sending || (!draft.trim() && picked.length === 0)} className="h-11 bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-40">
+          {sending ? "Sending" : "Send"}
         </button>
       </form>
     </div>
