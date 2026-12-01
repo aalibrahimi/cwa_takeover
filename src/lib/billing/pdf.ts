@@ -8,7 +8,7 @@
  * (CWA-Manager, src/MyComponents/invoicePdf.tsx) is drawn to the same design.
  *
  * Text is set in the two fonts every PDF reader has built in (Helvetica and Helvetica Bold), so no font is
- * embedded. The mark is a small JPEG kept as text in logo.ts. A long list of work runs onto further pages.
+ * embedded. The mark is a small JPEG kept as text in logo.ts. A long account of the work runs onto further pages.
  */
 
 import { LOGO_JPEG_BASE64, LOGO_PIXELS } from "./logo";
@@ -36,16 +36,6 @@ const WIDTHS = [
   667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 ];
 
-/** One piece of work the invoice covers. */
-export interface PdfWorkLine {
-  /** The day, as shown ("Dec 1"). */
-  day: string;
-  /** What was done. */
-  text: string;
-  /** How long it took. Not printed: the invoice shows the total time, not each entry's. */
-  time?: string;
-}
-
 export interface InvoicePdfInput {
   invoiceId: number | string;
   /** The date on the invoice, as shown ("December 4, 2026"). */
@@ -56,7 +46,8 @@ export interface InvoicePdfInput {
   title: string;
   /** The name of the one line being billed ("Hours, Nov 28 to Dec 4"). Defaults to "Hours". */
   lineName?: string;
-  work: PdfWorkLine[];
+  /** What the invoice covers, as a few short paragraphs written for the client. Never the log: no commit messages and no day-by-day list. */
+  about: string[];
   /** The total time worked, as shown ("4 h 43 min"). */
   totalTime: string;
   /** The billed hours, as shown ("4.72"). */
@@ -234,28 +225,27 @@ export function invoicePdf(input: InvoicePdfInput): Buffer {
   text("NOTE:", LEFT, 554, 8.5, { bold: true });
   text("Payment is due on receipt.", LEFT + 44, 554, 9, { color: GREY });
 
-  // ── The work it covers, on the right: what was done, by day ──
+  // ── What it covers, on the right: a short written account of the work, a paragraph at a time ──
   text("WORK COVERED", FROM_X, 504, 8.5, { bold: true });
   let top = 523;
-  let dayX = FROM_X;
-  let textX = FROM_X + 38;
-  for (const row of input.work) {
-    const lines = wrap(plain(row.text || "Work on the project"), 9, RIGHT - textX);
-    // Keep a row together. When it would run into the foot, the list carries on across a new page.
-    if (top + (lines.length - 1) * 12 > FLOOR) {
-      newPage();
-      dayX = LEFT;
-      textX = LEFT + 44;
-      text("WORK COVERED, CONTINUED", LEFT, 130, 8.5, { bold: true });
-      top = 152;
-      lines.splice(0, lines.length, ...wrap(plain(row.text || "Work on the project"), 9, RIGHT - textX));
-    }
-    text(row.day, dayX, top, 9, { color: GREY });
-    for (const line of lines) {
-      text(line, textX, top, 9, { color: GREY });
+  let textX = FROM_X;
+  for (const paragraph of input.about.length ? input.about : ["Development work on your project."]) {
+    let lines = wrap(plain(paragraph), 9, RIGHT - textX);
+    for (let n = 0; n < lines.length; n++) {
+      // When the account would run into the foot, it carries on across a new page, at the full width.
+      if (top > FLOOR) {
+        newPage();
+        textX = LEFT;
+        text("WORK COVERED, CONTINUED", LEFT, 130, 8.5, { bold: true });
+        top = 152;
+        // What is left of the paragraph is set again for the wider column.
+        lines = wrap(plain(lines.slice(n).join(" ")), 9, RIGHT - textX);
+        n = 0;
+      }
+      text(lines[n], textX, top, 9, { color: GREY });
       top += 12;
     }
-    top += 5.5;
+    top += 7;
   }
 
   // The total time worked, in white on the dark sweep at the foot of the last page.

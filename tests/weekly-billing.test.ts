@@ -100,7 +100,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   globalThis.fetch = fakeFetch as typeof fetch;
-  Object.assign(world, { calls: [], clients: [{ ...CLIENT }], entries: [entry("a", "2026-11-24", 183, "Booking calendar"), entry("b", "2026-11-25", 100, "Rate import fix")], lastRun: null, marked: null, mailFail: false, stripeFail: false, invoice: null, modelText: '{"summary":"We polished the booking calendar and fixed the rate import."}', modelStatus: 200 });
+  Object.assign(world, { calls: [], clients: [{ ...CLIENT }], entries: [entry("a", "2026-11-24", 183, "Booking calendar"), entry("b", "2026-11-25", 100, "Rate import fix")], lastRun: null, marked: null, mailFail: false, stripeFail: false, invoice: null, modelText: '{"paragraphs":["We polished the booking calendar and fixed the rate import."]}', modelStatus: 200 });
 });
 
 /**
@@ -158,8 +158,12 @@ describe("a normal week", () => {
     // The founders get a blind copy of every invoice the job sends.
     expect(mail.bcc).toEqual(["ali@example.com", "hanif@example.com"]);
     expect(mail.from).toBe("CodeWithAli <mailer@codewithali.com>");
-    // Each piece of work is listed without its own time; the total time is given once, under the list.
-    expect(String(mail.text)).toContain("Nov 24  Booking calendar\n");
+    // The client reads a written account of the work, not the log: no day-by-day lines and no time per entry.
+    // The total time is given once, under it. (Ali's decision, Dec 1 2026: clients never see the entries themselves.)
+    expect(String(mail.text)).toContain("What this covers:\nWe polished the booking calendar and fixed the rate import.\n");
+    // (The invoice's own period, "Nov 24 to Nov 25", still stands in its title. No line of work carries a day.)
+    expect(String(mail.text)).not.toMatch(/^\s*Nov 2[45]\s/m);
+    expect(String(mail.text)).not.toContain("Booking calendar\n");
     expect(String(mail.text)).not.toContain("3 h 3 min");
     expect(String(mail.text)).toContain("Total time worked: 4 h 43 min");
     expect(String(mail.text)).toContain("https://buy.stripe.com/test_1");
@@ -258,17 +262,34 @@ describe("what counts as this week", () => {
   });
 });
 
-describe("Axon's summary", () => {
-  test("is asked for from the billed entries only, with the instructions written here", async () => {
+describe("the account of the work the client reads", () => {
+  test("is asked for from the billed entries' notes only, with the instructions written here", async () => {
     await run();
     const call = to("api.anthropic.com")[0].body as { system: string; messages: { content: string }[] };
-    expect(call.system).toContain("Use only what the entries say");
-    expect(JSON.parse(call.messages[0].content)).toEqual({ client: "Revora", entries: [{ day: "Nov 24", text: "Booking calendar", time: "3 h 3 min" }, { day: "Nov 25", text: "Rate import fix", time: "1 h 40 min" }] });
+    expect(call.system).toContain("Use only what the notes support");
+    expect(call.system).toContain("Never mention commits");
+    // Only the words of the notes are sent: no days, no times.
+    expect(JSON.parse(call.messages[0].content)).toEqual({ client: "Revora", notes: ["Booking calendar", "Rate import fix"] });
+  });
+
+  test("a commit message in the log never reaches the client, whatever the model does", async () => {
+    world.entries = [entry("a", "2026-11-24", 183, "2 commits on Revora_Site: Added rewrite logic for the next.config.ts"), entry("b", "2026-11-25", 100, "Meeting about the launch")];
+    // The model parrots the log back.
+    world.modelText = JSON.stringify({ paragraphs: ["2 commits on Revora_Site: Added rewrite logic for the next.config.ts"] });
+    await run();
+    const text = String(mailsTo("ibrahim@example.com")[0].body!.text);
+    expect(text).not.toContain("commit");
+    expect(text).not.toContain("Revora_Site");
+    expect(text).not.toContain("next.config");
+    // What a person typed is shown in its place.
+    expect(text).toContain("Meeting about the launch.");
   });
 
   test("the model failing, or answering with nonsense, never holds up the invoice", async () => {
     world.modelStatus = 529;
     expect((await run()).body.results![0].status).toBe("sent");
+    // With no written account, the typed notes stand in for it.
+    expect(String(mailsTo("ibrahim@example.com")[0].body!.text)).toContain("Booking calendar.");
     world.calls = [];
     world.invoice = null;
     world.modelStatus = 200;
@@ -277,8 +298,8 @@ describe("Axon's summary", () => {
     expect(String(mailsTo("ibrahim@example.com")[0].body!.text)).not.toContain("cannot help");
   });
 
-  test("a summary that runs too long is left out", async () => {
-    world.modelText = JSON.stringify({ summary: "x".repeat(900) });
+  test("an account that runs too long is left out", async () => {
+    world.modelText = JSON.stringify({ paragraphs: ["x".repeat(900)] });
     await run();
     expect(String(mailsTo("ibrahim@example.com")[0].body!.text)).not.toContain("xxxx");
   });

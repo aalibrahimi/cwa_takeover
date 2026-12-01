@@ -25,11 +25,9 @@ export interface InvoiceEmailProps {
   payUrl?: string;
   /** The sentence under the greeting. Defaults to "Attached you will find your invoice as a PDF." */
   intro?: string;
-  /** A short summary of the work, in a paragraph of its own under the intro. Optional. */
-  summary?: string;
-  /** The work the invoice covers, one row each: the day and what was done. Shown as a list under the facts. Optional. */
-  work?: { day: string; text: string; time?: string }[];
-  /** The total time worked, as text ("4 h 43 min"), shown under the list. Optional. */
+  /** What the invoice covers, as a few short paragraphs written for the client. Never the log: no commit messages and no day-by-day list. Optional. */
+  about?: string[];
+  /** The total time worked, as text ("4 h 43 min"), shown under the paragraphs. Optional. */
   totalTime?: string;
 }
 
@@ -41,7 +39,7 @@ const BRAND = {
   footerNote: "Sent from CodeWithAli · codewithali.com",
 };
 
-export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amount, payUrl, intro, summary, work, totalTime }: InvoiceEmailProps) {
+export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amount, payUrl, intro, about, totalTime }: InvoiceEmailProps) {
   const facts: [string, string][] = [["Invoice", `#${invoiceId}`]];
   if (invoiceTitle) facts.push(["For", invoiceTitle]);
   if (amount) facts.push(["Amount", amount]);
@@ -62,8 +60,6 @@ export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amou
             <Text style={styles.paragraph}>Dear {clientName},</Text>
             <Text style={styles.paragraph}>{intro ?? "Attached you will find your invoice as a PDF."}</Text>
 
-            {summary && <Text style={styles.paragraph}>{summary}</Text>}
-
             <Section style={styles.facts}>
               {facts.map(([k, v]) => (
                 <Text key={k} style={styles.fact}>
@@ -73,13 +69,12 @@ export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amou
               ))}
             </Section>
 
-            {work && work.length > 0 && (
+            {about && about.length > 0 && (
               <Section style={styles.work}>
                 <Text style={styles.workHead}>What this covers</Text>
-                {work.map((w, i) => (
+                {about.map((p, i) => (
                   <Text key={i} style={styles.workRow}>
-                    <span style={styles.workDay}>{w.day}</span>
-                    {w.text}
+                    {p}
                   </Text>
                 ))}
                 {totalTime && (
@@ -139,8 +134,7 @@ const styles = {
   factLabel: { display: "inline-block", width: "72px", color: "#737373", fontSize: "12px" },
   work: { margin: "16px 0 4px 0" },
   workHead: { fontSize: "12px", fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase" as const, color: "#737373", margin: "0 0 8px 0" },
-  workRow: { fontSize: "14px", lineHeight: 1.5, margin: "0 0 6px 0", color: "#171717" },
-  workDay: { display: "inline-block", width: "56px", color: "#737373", fontSize: "12px" },
+  workRow: { fontSize: "14px", lineHeight: 1.6, margin: "0 0 10px 0", color: "#171717" },
   workTime: { color: "#737373", fontSize: "12px" },
   workTotal: { fontSize: "14px", lineHeight: 1.5, margin: "10px 0 0 0", paddingTop: "10px", borderTop: "1px solid #e5e5e5", color: "#171717", fontWeight: 600 },
   pay: { margin: "18px 0 4px 0" },

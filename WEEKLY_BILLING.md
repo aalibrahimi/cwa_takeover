@@ -13,11 +13,16 @@ For each of those clients it:
 
 No billable hours means no invoice and no email.
 
-The email describes the work twice. The list is the logged entries' own descriptions by day, with the
-total time worked under it (not each entry's time), so write them the
-way you would want a client to read them. Above the list is a two or three sentence summary that Axon
-writes from those same lines. Nobody reviews it before it goes, so it is told to use only the entries and
-is dropped if the model fails or the answer is too long: the invoice goes out either way.
+The client never sees the log. The email and the PDF carry a short written account of the work: a paragraph
+or two that Axon writes from the entries' notes, then the total time worked. No commit messages, no
+repository or file names, no count of commits and no day-by-day list reach the client. The same rule holds
+on the client's own page (`/c/<key>`), which shows a few paragraphs covering the last 60 days.
+
+Nobody reviews the account before it goes, so it is kept on a short lead (`src/lib/clientWords.ts`): it may
+use only what the notes say, it is capped in length, and anything that still reads like the log is thrown
+out. If Axon fails, the account is built from the notes a person typed, and from one plain sentence when
+nobody typed any. So write entry notes the way you would want a client to read them: they are what Axon
+works from, and what stands in when it is down.
 
 If anything does not go out (a failure, or a client skipped for a missing email or rate), the job emails
 `unfold@codewithali.com` the same day with the client and the reason.
@@ -71,7 +76,7 @@ The phone app will read and push from it.
 - Run `migrations/billing_auto_01.sql` from the desktop repo in Supabase.
 - The site's environment needs `CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE`,
   `STRIPE_SECRET_KEY` and `RESEND_API_KEY`. These are the ones the other routes already use.
-- `ANTHROPIC_API_KEY` for the summary. Without it the email goes out with the list only.
+- `ANTHROPIC_API_KEY` for the written account. Without it the email carries the notes a person typed instead.
 - Optional: `BILLING_ALERT_TO`, to send the "did not go out" email somewhere other than
   `unfold@codewithali.com`.
 - Optional: `BILLING_COPY_TO`, a comma-separated list of addresses that get a blind copy of every
