@@ -82,6 +82,8 @@ export default function PhoneApp() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("updates");
   const [openChat, setOpenChat] = useState<string | null>(null);
+  // Why someone was turned away, said on the closed screen so it can be fixed without guessing.
+  const [why, setWhy] = useState("");
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -99,12 +101,19 @@ export default function PhoneApp() {
   // Who is signed in, from the employee table.
   useEffect(() => {
     if (!session) return setMe(session === null ? null : undefined);
+    // A person can have more than one employee row (one per company). The highest rank among them is theirs,
+    // which is how the database's own caller_rank() reads it. All columns are read, so a column this page
+    // does not know about, or one that is missing, cannot turn a founder away.
     void supabase
       .from("employee")
-      .select("username, role, role_rank, avatarURL")
+      .select("*")
       .eq("supa_id", session.user.id)
-      .maybeSingle()
-      .then(({ data }) => setMe(data ? { username: data.username ?? "", role: data.role ?? "", rank: Number(data.role_rank ?? 0), avatar: data.avatarURL ?? "" } : null));
+      .then(({ data, error }) => {
+        const rows = ((data ?? []) as Record<string, unknown>[]).sort((a, b) => Number(b.role_rank ?? 0) - Number(a.role_rank ?? 0));
+        const top = rows[0];
+        setWhy(error ? `The employee record could not be read: ${error.message}` : !top ? `No employee record is linked to ${session.user.email ?? "this sign-in"} in this database.` : `Signed in as ${String(top.username ?? session.user.email)}, role ${String(top.role ?? "none")}, rank ${Number(top.role_rank ?? 0)}.`);
+        setMe(top ? { username: String(top.username ?? ""), role: String(top.role ?? ""), rank: Number(top.role_rank ?? 0), avatar: String(top.avatar ?? top.avatarURL ?? "") } : null);
+      });
   }, [session, supabase]);
 
   if (session === undefined || (session && me === undefined)) return <Centered>Loading</Centered>;
@@ -113,6 +122,7 @@ export default function PhoneApp() {
     return (
       <Centered>
         <p className="text-lg font-semibold text-white">The phone app is limited to the founders for now.</p>
+        {why && <p className="mt-3 max-w-sm text-sm text-neutral-500">{why}</p>}
         <button type="button" onClick={() => void supabase.auth.signOut()} className="mt-5 border border-neutral-700 px-4 py-2 text-sm text-white">
           Sign out
         </button>

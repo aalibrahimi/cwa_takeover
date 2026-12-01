@@ -29,7 +29,7 @@ export async function appUser(req: Request): Promise<AppUser | null> {
     if (!res.ok) return null;
     const id = ((await res.json()) as { id?: string }).id;
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
-    const [row] = await db<{ username: string | null; role_rank: number | null }>("GET", `employee?supa_id=eq.${id}&select=username,role_rank&limit=1`);
+    const [row] = await db<{ username: string | null; role_rank: number | null }>("GET", `employee?supa_id=eq.${id}&select=username,role_rank&order=role_rank.desc.nullslast&limit=1`);
     if (!row) return null;
     return { id, username: row.username ?? "", rank: Number(row.role_rank ?? 0) };
   } catch (e) {
