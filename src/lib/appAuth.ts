@@ -1,0 +1,39 @@
+/**
+ * Who is calling, for the routes the phone app uses. The app signs in with Supabase in the browser and sends
+ * its access token; this asks Supabase whose token it is and looks the person up in the employee table.
+ */
+
+import { db } from "../app/api/stripe/shared";
+
+export interface AppUser {
+  id: string;
+  username: string;
+  rank: number;
+}
+
+/** The rank of the CEO and COO. The phone app is limited to them for now. */
+export const FOUNDER_RANK = 99;
+
+/**
+ * Works out who sent a request from its bearer token.
+ * @param req The request.
+ * @returns The person, or null when there is no valid sign-in or no employee record for it.
+ */
+export async function appUser(req: Request): Promise<AppUser | null> {
+  const token = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1]?.trim();
+  const base = (process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, "");
+  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_SERVICE_ROLE;
+  if (!token || !base || !anon) return null;
+  try {
+    const res = await fetch(`${base}/auth/v1/user`, { headers: { apikey: anon, Authorization: `Bearer ${token}` } });
+    if (!res.ok) return null;
+    const id = ((await res.json()) as { id?: string }).id;
+    if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+    const [row] = await db<{ username: string | null; role_rank: number | null }>("GET", `employee?supa_id=eq.${id}&select=username,role_rank&limit=1`);
+    if (!row) return null;
+    return { id, username: row.username ?? "", rank: Number(row.role_rank ?? 0) };
+  } catch (e) {
+    console.error("[app auth] could not check the sign-in", e);
+    return null;
+  }
+}
