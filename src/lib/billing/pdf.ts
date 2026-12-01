@@ -1,20 +1,34 @@
 /**
  * The invoice PDF for automatic billing, written by hand so the site needs no PDF package.
  *
- * It draws one thing: a letter-size invoice with the studio's details, who it is for, each piece of work
- * with its day and time, the rate, and the total. Text is set in the two fonts every PDF reader has built in
- * (Helvetica and Helvetica Bold), so nothing is embedded. Long lists run onto further pages.
+ * The design: the studio's mark and name at the top with the invoice number opposite, a very large "INVOICE"
+ * with the date under it, who it is billed to and who it is from, the hours in a table with a pale grey
+ * heading, the total in rose, how to pay beside the work it covers, and a sweep of dark grey and rose across
+ * the foot of the page carrying the total time worked. The desktop app's invoice
+ * (CWA-Manager, src/MyComponents/invoicePdf.tsx) is drawn to the same design.
+ *
+ * Text is set in the two fonts every PDF reader has built in (Helvetica and Helvetica Bold), so no font is
+ * embedded. The mark is a small JPEG kept as text in logo.ts. A long list of work runs onto further pages.
  */
+
+import { LOGO_JPEG_BASE64, LOGO_PIXELS } from "./logo";
 
 const PAGE_W = 612;
 const PAGE_H = 792;
-const MARGIN = 54;
+const LEFT = 58;
+const RIGHT = 554;
 const BRAND = { name: "CodeWithAli", phone: "+1 (408) 690 4009", email: "unfold@codewithali.com", web: "codewithali.com" };
-/** Crimson, grey and near-black as PDF colour operands. */
-const RED = "0.725 0.110 0.110";
-const GREY = "0.45 0.45 0.45";
-const INK = "0.09 0.09 0.09";
-const RULE = "0.88 0.88 0.88";
+/** The colours, as PDF colour operands. */
+const INK = "0.149 0.149 0.149";
+const GREY = "0.42 0.42 0.42";
+const ROSE = "0.788 0.522 0.522";
+const RULE = "0.86 0.86 0.86";
+const HEAD = "0.898 0.906 0.902";
+const WAVE = "0.31 0.318 0.314";
+const PALE = "0.961 0.933 0.933";
+const WHITE = "1 1 1";
+/** Nothing but the foot of the page is drawn lower than this, measured from the top. */
+const FLOOR = 632;
 
 /** Helvetica's advance widths for the printable ASCII characters (32 to 126), in thousandths of the font size. */
 const WIDTHS = [
@@ -22,14 +36,14 @@ const WIDTHS = [
   667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 ];
 
-/** One piece of work on the invoice. */
+/** One piece of work the invoice covers. */
 export interface PdfWorkLine {
   /** The day, as shown ("Dec 1"). */
   day: string;
   /** What was done. */
   text: string;
-  /** How long, as shown ("1 h 40 min"). */
-  time: string;
+  /** How long it took. Not printed: the invoice shows the total time, not each entry's. */
+  time?: string;
 }
 
 export interface InvoicePdfInput {
@@ -40,8 +54,10 @@ export interface InvoicePdfInput {
   clientEmail?: string;
   /** What the invoice is for ("Revora, Nov 28 to Dec 4"). */
   title: string;
+  /** The name of the one line being billed ("Hours, Nov 28 to Dec 4"). Defaults to "Hours". */
+  lineName?: string;
   work: PdfWorkLine[];
-  /** The total time, as shown ("4 h 43 min"). */
+  /** The total time worked, as shown ("4 h 43 min"). */
   totalTime: string;
   /** The billed hours, as shown ("4.72"). */
   hours: string;
@@ -125,120 +141,140 @@ const lit = (s: string) =>
 export function invoicePdf(input: InvoicePdfInput): Buffer {
   const pages: string[][] = [];
   let ops: string[] = [];
-  let y = 0;
 
   /**
    * Draws one line of text.
    * @param s The text.
    * @param x Its left edge, or its right edge when `right` is set.
+   * @param top How far its baseline is from the top of the page.
    * @param size The font size.
    * @param opts bold for the bold font, color as a PDF colour operand, right to end the text at x.
    */
-  const text = (s: string, x: number, size: number, opts: { bold?: boolean; color?: string; right?: boolean } = {}) => {
+  const text = (s: string, x: number, top: number, size: number, opts: { bold?: boolean; color?: string; right?: boolean } = {}) => {
     const t = plain(s);
     const left = opts.right ? x - textWidth(t, size, opts.bold) : x;
-    ops.push(`BT /${opts.bold ? "F2" : "F1"} ${size} Tf ${opts.color ?? INK} rg ${left.toFixed(2)} ${y.toFixed(2)} Td ${lit(t)} Tj ET`);
+    ops.push(`BT /${opts.bold ? "F2" : "F1"} ${size} Tf ${opts.color ?? INK} rg ${left.toFixed(2)} ${(PAGE_H - top).toFixed(2)} Td ${lit(t)} Tj ET`);
   };
   /**
-   * Draws a horizontal rule across the page at the current height.
-   * @param color A PDF colour operand.
-   * @param weight The line's thickness in points.
+   * Draws a hairline across the page.
+   * @param top How far it is from the top of the page.
    */
-  const rule = (color = RULE, weight = 0.75) => ops.push(`${color} RG ${weight} w ${MARGIN} ${y.toFixed(2)} m ${PAGE_W - MARGIN} ${y.toFixed(2)} l S`);
-  const right = PAGE_W - MARGIN;
-  /** The x positions of the work table's columns. */
-  const COL = { day: MARGIN, text: MARGIN + 62, time: right };
-  const textCol = COL.time - 86 - COL.text;
+  const rule = (top: number) => ops.push(`${RULE} RG 0.75 w ${LEFT} ${(PAGE_H - top).toFixed(2)} m ${RIGHT} ${(PAGE_H - top).toFixed(2)} l S`);
 
-  /** Starts a page. The first carries the letterhead; later ones a short running head. */
+  /** Draws the foot of the page: two pale arcs on the left, the dark sweep and the rose corner on the right, and the thank-you. */
+  const foot = () => {
+    ops.push(`${HEAD} rg 0 6 m 90 30 230 32 330 0 c 0 0 l f`);
+    ops.push(`${PALE} rg 20 0 m 110 20 220 20 300 0 c f`);
+    ops.push(`${WAVE} rg 612 132 m 560 70 420 52 230 0 c 612 0 l f`);
+    ops.push(`${ROSE} rg 612 72 m 596 52 580 27 571 0 c 612 0 l f`);
+    text(`Thank you for choosing ${BRAND.name}.`, LEFT, 757, 9.5);
+  };
+  /** Starts a page: the mark, the name and the number at the top, and the foot. */
   const newPage = () => {
     ops = [];
     pages.push(ops);
-    y = PAGE_H - MARGIN;
-    if (pages.length === 1) {
-      ops.push(`${RED} rg ${MARGIN} ${(PAGE_H - 30).toFixed(2)} ${PAGE_W - MARGIN * 2} 3 re f`);
-      text(BRAND.name, MARGIN, 18, { bold: true });
-      text("Invoice", right, 24, { bold: true, right: true });
-      y -= 16;
-      text(`${BRAND.phone}  ·  ${BRAND.email}  ·  ${BRAND.web}`, MARGIN, 9, { color: GREY });
-      text(`#${input.invoiceId}  ·  ${input.date}`, right, 10, { color: GREY, right: true });
-    } else {
-      text(`${BRAND.name}  ·  Invoice #${input.invoiceId}, continued`, MARGIN, 9, { color: GREY });
-    }
-    y -= 22;
-  };
-  /** Draws the work table's heading row. */
-  const tableHead = () => {
-    text("DAY", COL.day, 8, { bold: true, color: GREY });
-    text("WORK", COL.text, 8, { bold: true, color: GREY });
-    text("TIME", COL.time, 8, { bold: true, color: GREY, right: true });
-    y -= 7;
-    rule();
-    y -= 15;
+    ops.push(`q 43 0 0 43 ${LEFT} ${PAGE_H - 89} cm /Im1 Do Q`);
+    text(BRAND.name, LEFT + 57, 61, 10.5, { bold: true });
+    text(`NO. ${input.invoiceId}`, RIGHT, 61, 9, { right: true });
+    foot();
   };
 
   newPage();
-  rule();
-  y -= 20;
-  text("INVOICE FOR", MARGIN, 8, { bold: true, color: GREY });
-  text("PROJECT", MARGIN + 252, 8, { bold: true, color: GREY });
-  y -= 14;
-  text(input.clientName, MARGIN, 11);
-  const titleLines = wrap(plain(input.title), 11, right - (MARGIN + 252));
-  text(titleLines[0], MARGIN + 252, 11);
-  y -= 14;
-  if (input.clientEmail) text(input.clientEmail, MARGIN, 10, { color: GREY });
-  if (titleLines[1]) text(titleLines[1], MARGIN + 252, 11);
-  y -= 30;
 
-  tableHead();
-  for (const row of input.work) {
-    const lines = wrap(plain(row.text || "Work"), 10, textCol);
-    // Keep a row together: start a new page when it would not fit above the bottom margin.
-    if (y - (lines.length - 1) * 13 < MARGIN + 20) {
-      newPage();
-      tableHead();
-    }
-    text(row.day, COL.day, 10, { color: GREY });
-    text(row.time, COL.time, 10, { right: true });
-    for (const line of lines) {
-      text(line, COL.text, 10);
-      y -= 13;
-    }
-    y -= 5;
+  // ── The title and the date ──
+  text("INVOICE", LEFT - 2, 166, 48, { bold: true });
+  text("Date:", LEFT, 198, 10.5, { bold: true });
+  text(input.date, LEFT + 48, 198, 10.5, { color: GREY });
+  rule(223);
+
+  // ── Billed to, and from ──
+  const FROM_X = 335;
+  text("BILLED TO:", LEFT, 258, 8.5, { bold: true });
+  text("FROM:", FROM_X, 258, 8.5, { bold: true });
+  text(input.clientName, LEFT, 280, 11.5, { bold: true });
+  text(BRAND.name, FROM_X, 280, 11.5, { bold: true });
+  let leftTop = 298;
+  if (input.clientEmail) {
+    text(input.clientEmail, LEFT, leftTop, 9, { color: GREY });
+    leftTop += 17;
   }
+  for (const line of wrap(plain(input.title), 9, FROM_X - LEFT - 24).slice(0, 2)) {
+    text(line, LEFT, leftTop, 9, { color: GREY });
+    leftTop += 13;
+  }
+  text(BRAND.email, FROM_X, 298, 9, { color: GREY });
+  text(BRAND.phone, FROM_X, 315, 9, { color: GREY });
 
-  // The totals need about 120 points; move them to a new page if there is less.
-  if (y < MARGIN + 120) newPage();
-  y -= 2;
-  rule();
-  y -= 20;
-  text(`${input.totalTime} in total, billed as ${input.hours} hours at ${input.rate} an hour`, MARGIN, 10, { color: GREY });
-  y -= 26;
-  text("Total due", right - 110, 11, { color: GREY, right: true });
-  text(input.total, right, 18, { bold: true, right: true });
-  y -= 30;
-  rule();
-  y -= 18;
-  text("Due upon receipt.", MARGIN, 10);
+  // ── The hours, under a pale heading ──
+  const C = { qty: 399, price: 482, amount: 541 };
+  ops.push(`${HEAD} rg ${LEFT} ${PAGE_H - 378} ${RIGHT - LEFT} 26 re f`);
+  text("ITEM", LEFT + 14, 368, 8, { bold: true });
+  text("QUANTITY", C.qty, 368, 8, { bold: true, right: true });
+  text("PRICE", C.price, 368, 8, { bold: true, right: true });
+  text("AMOUNT", C.amount, 368, 8, { bold: true, right: true });
+  text("Software development services", LEFT + 14, 408, 10);
+  text(`${input.hours} hrs`, C.qty, 408, 10, { right: true });
+  text(`${input.rate}/hr`, C.price, 408, 9.5, { color: GREY, right: true });
+  text(input.total, C.amount, 408, 10, { bold: true, right: true });
+  rule(426);
+  text(input.lineName ?? "Hours", LEFT + 14, 451, 9, { color: GREY });
+  text("TOTAL", C.price - 12, 451, 8.5, { bold: true, right: true });
+  text(input.total, C.amount, 451, 12, { bold: true, color: ROSE, right: true });
+  rule(470);
+
+  // ── How to pay, on the left ──
+  text("PAYMENT METHOD:", LEFT, 504, 8.5, { bold: true });
   if (input.payUrl) {
-    y -= 14;
-    text("Pay online:", MARGIN, 10, { color: GREY });
-    text(input.payUrl, MARGIN + 58, 10, { color: RED });
+    text("Pay online by card, through Stripe", LEFT + 106, 504, 9, { color: GREY });
+    text(input.payUrl, LEFT + 106, 522, 9, { color: ROSE });
+  } else {
+    text("Please include the invoice number", LEFT + 106, 504, 9, { color: GREY });
+    text("with your payment.", LEFT + 106, 518, 9, { color: GREY });
   }
+  text("NOTE:", LEFT, 554, 8.5, { bold: true });
+  text("Payment is due on receipt.", LEFT + 44, 554, 9, { color: GREY });
+
+  // ── The work it covers, on the right: what was done, by day ──
+  text("WORK COVERED", FROM_X, 504, 8.5, { bold: true });
+  let top = 523;
+  let dayX = FROM_X;
+  let textX = FROM_X + 38;
+  for (const row of input.work) {
+    const lines = wrap(plain(row.text || "Work on the project"), 9, RIGHT - textX);
+    // Keep a row together. When it would run into the foot, the list carries on across a new page.
+    if (top + (lines.length - 1) * 12 > FLOOR) {
+      newPage();
+      dayX = LEFT;
+      textX = LEFT + 44;
+      text("WORK COVERED, CONTINUED", LEFT, 130, 8.5, { bold: true });
+      top = 152;
+      lines.splice(0, lines.length, ...wrap(plain(row.text || "Work on the project"), 9, RIGHT - textX));
+    }
+    text(row.day, dayX, top, 9, { color: GREY });
+    for (const line of lines) {
+      text(line, textX, top, 9, { color: GREY });
+      top += 12;
+    }
+    top += 5.5;
+  }
+
+  // The total time worked, in white on the dark sweep at the foot of the last page.
+  text(`${input.totalTime} total time worked`, RIGHT, 757, 9.5, { bold: true, color: WHITE, right: true });
 
   // ── Assemble the file ──
-  // Objects: 1 catalog, 2 page tree, 3 and 4 the fonts, then a page and its content stream for each page.
+  // Objects: 1 catalog, 2 page tree, 3 and 4 the fonts, 5 the mark, then a page and its content stream for each page.
+  const logo = Buffer.from(LOGO_JPEG_BASE64, "base64").toString("latin1");
   const objects: string[] = [];
-  const kids = pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ");
+  const kids = pages.map((_, i) => `${6 + i * 2} 0 R`).join(" ");
   objects[1] = "<< /Type /Catalog /Pages 2 0 R >>";
   objects[2] = `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`;
   objects[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
   objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+  objects[5] = `<< /Type /XObject /Subtype /Image /Width ${LOGO_PIXELS} /Height ${LOGO_PIXELS} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logo.length} >>\nstream\n${logo}\nendstream`;
   pages.forEach((page, i) => {
     const stream = page.join("\n");
-    objects[5 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`;
-    objects[6 + i * 2] = `<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`;
+    objects[6 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Im1 5 0 R >> >> /Contents ${7 + i * 2} 0 R >>`;
+    objects[7 + i * 2] = `<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`;
   });
 
   let out = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";

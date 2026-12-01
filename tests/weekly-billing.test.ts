@@ -158,7 +158,10 @@ describe("a normal week", () => {
     // The founders get a blind copy of every invoice the job sends.
     expect(mail.bcc).toEqual(["ali@example.com", "hanif@example.com"]);
     expect(mail.from).toBe("CodeWithAli <mailer@codewithali.com>");
-    expect(String(mail.text)).toContain("Booking calendar (3 h 3 min)");
+    // Each piece of work is listed without its own time; the total time is given once, under the list.
+    expect(String(mail.text)).toContain("Nov 24  Booking calendar\n");
+    expect(String(mail.text)).not.toContain("3 h 3 min");
+    expect(String(mail.text)).toContain("Total time worked: 4 h 43 min");
     expect(String(mail.text)).toContain("https://buy.stripe.com/test_1");
     const file = (mail.attachments as { filename: string; content: string }[])[0];
     expect(file.filename).toBe("Invoice-77.pdf");

@@ -18,7 +18,7 @@
  * they are marked the moment the invoice exists.
  *
  * The email has two accounts of the work. The list is the founders' own words: each line is a logged
- * entry's description. Above it sits a two or three sentence summary that Axon writes from those same
+ * entry's description, by day, with the total time worked under it (not each entry's time). Above it sits a two or three sentence summary that Axon writes from those same
  * lines and nothing else. Nobody reviews that summary before it goes, so it is kept on a short lead: it is
  * told to use only the entries, it is capped in length, and if the model fails or answers oddly the email
  * simply goes without it.
@@ -255,16 +255,16 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
    * @param payUrl Where to pay, when there is a link.
    */
   const pdfFor = (invoiceId: number | string, payUrl?: string) =>
-    invoicePdf({ invoiceId, date: showDay(periodEnd, true), clientName, clientEmail: client.contact_email?.trim() || undefined, title, work, totalTime: showTime(draft.minutes), hours: String(draft.hours), rate: showMoney(rateCents), total: amount, payUrl });
+    invoicePdf({ invoiceId, date: showDay(periodEnd, true), clientName, clientEmail: client.contact_email?.trim() || undefined, title, lineName: line.name, work, totalTime: showTime(draft.minutes), hours: String(draft.hours), rate: showMoney(rateCents), total: amount, payUrl });
 
   // ── A test: the same email and PDF, sent to the person testing. Nothing is raised, marked, linked or recorded. ──
   if (test) {
     const summary = await summarize(client.name, work);
     const intro = `This is a test of the automatic invoice for ${client.name}, for work through ${showDay(periodEnd, true)}. Nothing was billed and the client was not emailed. The real one carries an invoice number and a pay button.`;
-    const text = [`Dear ${clientName},`, "", intro, ...(summary ? ["", summary] : []), "", "Invoice: #TEST", `For: ${title}`, `Amount: ${amount}`, "", "What this covers:", ...work.map((w) => `  ${w.day}  ${w.text} (${w.time})`)].join("\n");
+    const text = [`Dear ${clientName},`, "", intro, ...(summary ? ["", summary] : []), "", "Invoice: #TEST", `For: ${title}`, `Amount: ${amount}`, "", "What this covers:", ...work.map((w) => `  ${w.day}  ${w.text}`), `Total time worked: ${showTime(draft.minutes)}`].join("\n");
     let html = "";
     try {
-      html = await render(InvoiceEmail({ clientName, invoiceId: "TEST", invoiceTitle: title, amount, intro, summary: summary ?? undefined, work }));
+      html = await render(InvoiceEmail({ clientName, invoiceId: "TEST", invoiceTitle: title, amount, intro, summary: summary ?? undefined, work, totalTime: showTime(draft.minutes) }));
     } catch (e) {
       console.error("[weekly-billing] react-email render failed:", e);
     }
@@ -358,7 +358,8 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
     `Amount: ${amount}`,
     "",
     "What this covers:",
-    ...work.map((w) => `  ${w.day}  ${w.text} (${w.time})`),
+    ...work.map((w) => `  ${w.day}  ${w.text}`),
+    `Total time worked: ${showTime(draft.minutes)}`,
     "",
     `Pay online: ${link.url}`,
     "",
@@ -367,7 +368,7 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
   ].join("\n");
   let html = "";
   try {
-    html = await render(InvoiceEmail({ clientName, invoiceId: String(invoiceId), invoiceTitle: title, amount, payUrl: link.url, intro, summary: summary ?? undefined, work }));
+    html = await render(InvoiceEmail({ clientName, invoiceId: String(invoiceId), invoiceTitle: title, amount, payUrl: link.url, intro, summary: summary ?? undefined, work, totalTime: showTime(draft.minutes) }));
   } catch (e) {
     // The plain-text body still goes out if rendering fails.
     console.error("[weekly-billing] react-email render failed:", e);

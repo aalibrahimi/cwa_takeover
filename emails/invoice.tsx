@@ -27,8 +27,10 @@ export interface InvoiceEmailProps {
   intro?: string;
   /** A short summary of the work, in a paragraph of its own under the intro. Optional. */
   summary?: string;
-  /** The work the invoice covers, one row each: the day, what was done and how long. Shown as a list under the facts. Optional. */
-  work?: { day: string; text: string; time: string }[];
+  /** The work the invoice covers, one row each: the day and what was done. Shown as a list under the facts. Optional. */
+  work?: { day: string; text: string; time?: string }[];
+  /** The total time worked, as text ("4 h 43 min"), shown under the list. Optional. */
+  totalTime?: string;
 }
 
 const BRAND = {
@@ -39,7 +41,7 @@ const BRAND = {
   footerNote: "Sent from CodeWithAli · codewithali.com",
 };
 
-export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amount, payUrl, intro, summary, work }: InvoiceEmailProps) {
+export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amount, payUrl, intro, summary, work, totalTime }: InvoiceEmailProps) {
   const facts: [string, string][] = [["Invoice", `#${invoiceId}`]];
   if (invoiceTitle) facts.push(["For", invoiceTitle]);
   if (amount) facts.push(["Amount", amount]);
@@ -78,9 +80,13 @@ export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amou
                   <Text key={i} style={styles.workRow}>
                     <span style={styles.workDay}>{w.day}</span>
                     {w.text}
-                    <span style={styles.workTime}> · {w.time}</span>
                   </Text>
                 ))}
+                {totalTime && (
+                  <Text style={styles.workTotal}>
+                    <span style={styles.workTime}>Total time worked</span> {totalTime}
+                  </Text>
+                )}
               </Section>
             )}
 
@@ -136,6 +142,7 @@ const styles = {
   workRow: { fontSize: "14px", lineHeight: 1.5, margin: "0 0 6px 0", color: "#171717" },
   workDay: { display: "inline-block", width: "56px", color: "#737373", fontSize: "12px" },
   workTime: { color: "#737373", fontSize: "12px" },
+  workTotal: { fontSize: "14px", lineHeight: 1.5, margin: "10px 0 0 0", paddingTop: "10px", borderTop: "1px solid #e5e5e5", color: "#171717", fontWeight: 600 },
   pay: { margin: "18px 0 4px 0" },
   payButton: { display: "inline-block", padding: "12px 22px", color: "#ffffff", fontSize: "15px", fontWeight: 600, textDecoration: "none", borderRadius: "6px" },
   payNote: { fontSize: "12px", lineHeight: 1.5, margin: "10px 0 0 0", color: "#737373" },

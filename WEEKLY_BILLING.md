@@ -13,7 +13,8 @@ For each of those clients it:
 
 No billable hours means no invoice and no email.
 
-The email describes the work twice. The list is the logged entries' own descriptions, so write them the
+The email describes the work twice. The list is the logged entries' own descriptions by day, with the
+total time worked under it (not each entry's time), so write them the
 way you would want a client to read them. Above the list is a two or three sentence summary that Axon
 writes from those same lines. Nobody reviews it before it goes, so it is told to use only the entries and
 is dropped if the model fails or the answer is too long: the invoice goes out either way.
