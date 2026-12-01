@@ -1,15 +1,25 @@
 # Takeover on the phone
 
-A small web app at `/app` for the two founders, made to be added to the iPhone home screen. Sign in with
-the usual Takeover email and password. Three tabs:
+A web app at `/app` for the two founders, made to be added to the iPhone home screen. It also works in a
+browser tab on a computer, where it uses the full width. Sign in with your email and PIN.
 
-- **Updates**: invoices sent, paid, reminded or failed, and the Friday summary. Notifications are turned on
-  for a phone from here.
-- **Clients**: each client with what they owe and what they have paid.
+- **Dashboard**: what is owed, what was paid this month, the wallet, your open tasks, what needs you, unpaid
+  invoices, the hours of the last two weeks and the latest updates.
+- **Tasks**: yours or everyone's. Tick one off, or give one to someone.
+- **Clients**: each client with what they owe, what they paid, time this month, what is not billed yet and
+  whether automatic billing is on. A card opens in place for its invoices and contact.
+- **Money**: the wallet (the Stripe balance), card payments this month against last, unpaid and paid
+  invoices, and payouts to the bank.
 - **Chat**: the General channel and your direct messages. Read, and reply.
+- **Updates**: everything you were told about, and the switch for notifications on this device.
 
-It is limited to the CEO and COO. It cannot raise an invoice, edit hours or change a setting: that stays on
-the desktop.
+On a phone the sections are behind the menu button at the top left.
+
+It is limited to the CEO and COO. It can tick off and add tasks and send chat messages. It cannot raise an
+invoice, edit hours or change a setting: that stays on the desktop.
+
+The wallet and the Stripe figures come from `GET /api/app/money`, which reads Stripe with the site's own
+`STRIPE_SECRET_KEY` and answers founders only.
 
 ## Set up, once
 
@@ -32,18 +42,29 @@ the desktop.
 
 After that, every invoice sent, paid, reminded or failed, and each Friday summary, arrives as a push.
 
-## Chat notifications (optional, one more step)
+## Notifications for chat, tasks, clients and hand-made invoices (one more step)
 
-Money events push on their own because the site creates them. A chat message is written straight to the
-database by whoever sent it, so the database has to tell the site:
+Money events from the Friday run and from Stripe push on their own because the site creates them. A chat
+message, a task, a new client or an invoice made by hand is written straight to the database by the desktop
+app, so the database has to tell the site:
 
-1. Choose a long random value and set it on Vercel as `PUSH_WEBHOOK_SECRET`.
-2. In Supabase: Database > Webhooks > Create. Table `cwa_chat`, event **Insert**, type HTTP Request, method
-   POST, URL `https://<the site>/api/push/chat`, and an HTTP header `x-push-secret` with the same value.
-3. Make a second webhook the same way for the table `cwa_dm_chat`.
+1. Choose a long random value and set it on Vercel as `PUSH_WEBHOOK_SECRET`. Redeploy.
+2. Run `migrations/phone_03_events.sql` from the desktop repo in Supabase.
+3. Run the one insert shown at the top of that file, with the site's address and the same secret.
 
-General messages then push to everyone but the sender. Direct messages push to the people in that
-conversation but the sender.
+If you made the two dashboard webhooks this file used to describe, delete them, or chat pushes arrive twice.
+
+Who is told (`src/lib/pushEvents.ts`):
+
+| What was written | Who gets a push |
+| --- | --- |
+| A message in General | Everyone with notifications on, but the sender |
+| A direct message | The people in that conversation, but the sender |
+| A task given by a founder | The people it was given to, not the one who gave it |
+| A new client | Both founders |
+| An invoice made by hand, or marked paid | Both founders |
+
+Tasks, clients and invoices also show under Updates. A task someone adds for themselves says nothing.
 
 ## How the push works
 

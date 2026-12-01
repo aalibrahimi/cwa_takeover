@@ -1,122 +1,91 @@
 /**
- * /app: Takeover on the phone.
+ * /app: Takeover on the phone, and in a browser tab.
  *
- * A small web app for the two founders, made to be added to the iPhone home screen: sign in with the usual
- * Takeover email and password, then three tabs.
- *   Updates   what happened: invoices sent, paid, reminded or failed, and the Friday summary. Also where
- *             notifications are turned on for this phone.
- *   Clients   each client with what they owe and what they have paid.
- *   Chat      the General channel and your direct messages: read, and reply.
+ * A web app for the two founders, made to be added to the iPhone home screen. Sign in with your email and
+ * PIN, then:
+ *   Dashboard   four figures, what needs you, your tasks, unpaid invoices, hours and the latest updates.
+ *   Tasks       yours or everyone's. Tick one off, or give one to someone.
+ *   Clients     each client with what they owe, what they paid, time this month and what is not billed yet.
+ *   Money       the wallet (Stripe balance), this month against last, unpaid and paid invoices, payouts.
+ *   Chat        the General channel and your direct messages.
+ *   Updates     everything you were told about, and the switch for notifications on this device.
+ *
+ * On a phone the sections are behind the menu button at the top left. On a wide screen they sit in a rail
+ * down the left and the page uses the full width.
  *
  * It talks to the same Supabase project as the desktop app, with the public key, so what a person can see is
- * decided by row-level security there. The app itself is limited to the CEO and COO for now, and so is the
- * data behind Updates. Nothing here can raise an invoice, edit hours or change a setting: that stays on the
- * desktop.
+ * decided by row-level security there. The app is limited to the CEO and COO for now. It can tick off and add
+ * tasks and send chat messages; it cannot raise an invoice, edit hours or change a setting.
  */
 
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { getAppSupabase } from "@/lib/appSupabase";
+import { Chat } from "./Chat";
+import { Clients } from "./Clients";
+import { Dashboard } from "./Dashboard";
+import { Money } from "./Money";
+import { Tasks } from "./Tasks";
+import { Updates } from "./Updates";
+import { Glyph, label } from "./kit";
+import { dueAt, isMine, useData, type Me } from "./data";
 
 const FOUNDER_RANK = 99;
 /** The founders' roles by name, as the desktop app knows them. Either the rank or the role lets a founder in. */
 const FOUNDER_ROLES = ["ceo", "coo"];
-type Tab = "updates" | "clients" | "chat";
-interface Me {
-  username: string;
-  role: string;
-  rank: number;
-  avatar: string;
-}
-interface Update {
-  id: string;
-  created_at: string;
-  kind: string;
-  title: string;
-  body: string | null;
-}
-interface ClientMoney {
-  id: string;
-  name: string;
-  status: string;
-  owed: number;
-  paid: number;
-}
-interface Message {
-  msg_id: number;
-  sent_by: string;
-  created_at: string;
-  message: string;
-}
 
-/**
- * Dollars with no cents, for lists.
- * @param dollars The amount.
- */
-const money = (dollars: number) => `$${Math.round(dollars).toLocaleString("en-US")}`;
-/**
- * A time as "3:42 PM" today, or "Nov 28" for another day.
- * @param iso The time.
- */
-const when = (iso: string) => {
-  const d = new Date(iso);
-  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-};
-/**
- * A chat message as plain words: the reply marker is dropped, and a line that is only a link reads as an attachment.
- * @param raw The stored message.
- */
-const words = (raw: string) =>
-  (raw ?? "")
-    .replace(/\{reply:[^}]*\}/g, "")
-    .split("\n")
-    .map((l) => (/^https?:\/\/\S+\.(png|jpe?g|gif|webp)(\?\S*)?$/i.test(l.trim()) ? "[image]" : l))
-    .join("\n")
-    .trim();
-
-const label = "text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500";
+export type View = "dashboard" | "tasks" | "clients" | "money" | "chat" | "updates";
+const VIEWS: { key: View; name: string }[] = [
+  { key: "dashboard", name: "Dashboard" },
+  { key: "tasks", name: "Tasks" },
+  { key: "clients", name: "Clients" },
+  { key: "money", name: "Money" },
+  { key: "chat", name: "Chat" },
+  { key: "updates", name: "Updates" },
+];
 
 export default function PhoneApp() {
   const supabase = getAppSupabase();
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const [tab, setTab] = useState<Tab>("updates");
-  const [openChat, setOpenChat] = useState<string | null>(null);
   // Why someone was turned away, said on the closed screen so it can be fixed without guessing.
   const [why, setWhy] = useState("");
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
-    // A tapped chat notification opens the app with ?chat=<conversation>.
-    const chat = new URLSearchParams(window.location.search).get("chat");
-    if (chat) {
-      setTab("chat");
-      setOpenChat(chat);
-    }
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/app-sw.js", { scope: "/app" }).catch(() => undefined);
-    return () => data.subscription.unsubscribe();
+    return () => {
+      data.subscription.unsubscribe();
+    };
   }, [supabase]);
 
   // Who is signed in, from the employee table.
+  const userId = session?.user.id;
+  const email = session?.user.email;
   useEffect(() => {
-    if (!session) return setMe(session === null ? null : undefined);
+    if (!userId) {
+      setMe(session === null ? null : undefined);
+      return;
+    }
     // A person can have more than one employee row (one per company). The highest rank among them is theirs,
     // which is how the database's own caller_rank() reads it. All columns are read, so a column this page
     // does not know about, or one that is missing, cannot turn a founder away.
     void supabase
       .from("employee")
       .select("*")
-      .eq("supa_id", session.user.id)
+      .eq("supa_id", userId)
       .then(({ data, error }) => {
         const rows = ((data ?? []) as Record<string, unknown>[]).sort((a, b) => Number(b.role_rank ?? 0) - Number(a.role_rank ?? 0));
         const top = rows[0];
-        setWhy(error ? `The employee record could not be read: ${error.message}` : !top ? `No employee record is linked to ${session.user.email ?? "this sign-in"} in this database.` : `Signed in as ${String(top.username ?? session.user.email)}, role ${String(top.role ?? "none")}, rank ${Number(top.role_rank ?? 0)}.`);
+        setWhy(error ? `The employee record could not be read: ${error.message}` : !top ? `No employee record is linked to ${email ?? "this sign-in"} in this database.` : `Signed in as ${String(top.username ?? email)}, role ${String(top.role ?? "none")}, rank ${Number(top.role_rank ?? 0)}.`);
         setMe(top ? { username: String(top.username ?? ""), role: String(top.role ?? ""), rank: Number(top.role_rank ?? 0), avatar: String(top.avatar ?? top.avatarURL ?? "") } : null);
       });
-  }, [session, supabase]);
+    // Keyed on the person, not the session object, so an hourly token refresh does not read it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, supabase]);
 
   if (session === undefined || (session && me === undefined)) return <Centered>Loading</Centered>;
   if (!session) return <SignIn />;
@@ -131,30 +100,130 @@ export default function PhoneApp() {
       </Centered>
     );
   }
+  return <Shell me={me} token={session.access_token} />;
+}
+
+/**
+ * The app once someone is signed in: the menu, the header and the open section.
+ * @param me The signed-in person.
+ * @param token Their access token, for the site's own routes.
+ */
+function Shell({ me, token }: { me: Me; token: string }) {
+  const supabase = getAppSupabase();
+  const data = useData(token);
+  const [view, setView] = useState<View>("dashboard");
+  const [openChat, setOpenChat] = useState<string | null>(null);
+  const [menu, setMenu] = useState(false);
+
+  // A tapped notification opens the app at the right place: ?chat=<conversation> or ?go=<section>.
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const chat = query.get("chat");
+    const section = query.get("go");
+    if (chat) {
+      setView("chat");
+      setOpenChat(chat);
+    } else if (section && VIEWS.some((v) => v.key === section)) setView(section as View);
+    if (chat || section) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+  // Escape closes the menu.
+  useEffect(() => {
+    if (!menu) return;
+    /**
+     * Closes the menu on Escape.
+     * @param e The key press.
+     */
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
+  /**
+   * Opens a section and closes the menu.
+   * @param next The section.
+   */
+  const go = (next: View) => {
+    setView(next);
+    setMenu(false);
+  };
+
+  // The small counts beside the menu's entries.
+  const endOfToday = new Date(new Date().setHours(23, 59, 59, 999));
+  const counts: Partial<Record<View, number>> = {
+    tasks: data.tasks.filter((t) => t.status !== "done" && isMine(t, me.username) && (dueAt(t)?.getTime() ?? Infinity) <= endOfToday.getTime()).length,
+    money: data.invoices.filter((i) => i.status !== "paid").length,
+  };
+  const title = VIEWS.find((v) => v.key === view)?.name ?? "";
+  const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+
+  const nav = (
+    <nav aria-label="Sections" className="flex flex-1 flex-col">
+      <p className="flex items-center gap-2 px-5 pb-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] text-sm font-semibold text-white">
+        <span aria-hidden className="inline-block h-2.5 w-2.5 bg-red-700" />
+        Takeover
+      </p>
+      <ul className="flex-1">
+        {VIEWS.map((v) => (
+          <li key={v.key}>
+            <button type="button" aria-current={view === v.key ? "page" : undefined} onClick={() => go(v.key)} className={`flex w-full items-center justify-between border-l-2 px-5 py-3 text-left text-[15px] ${view === v.key ? "border-red-700 bg-neutral-900 font-semibold text-white" : "border-transparent text-neutral-400 hover:text-white"}`}>
+              {v.name}
+              {counts[v.key] ? <span className="text-xs tabular-nums text-amber-400">{counts[v.key]}</span> : null}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="border-t border-neutral-900 px-5 py-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+        <p className="truncate text-sm text-white">{me.username}</p>
+        <p className={`${label} mt-0.5`}>{me.role || "Founder"}</p>
+        <button type="button" onClick={() => void supabase.auth.signOut()} className="mt-3 text-sm text-neutral-500 underline underline-offset-4 hover:text-white">
+          Sign out
+        </button>
+      </div>
+    </nav>
+  );
 
   return (
-    <div className="mx-auto flex h-dvh max-w-xl flex-col bg-black text-white">
-      <header className="flex items-center justify-between border-b border-neutral-800 px-5 pb-3 pt-[calc(env(safe-area-inset-top)+0.875rem)]">
-        <p className="flex items-center gap-2 text-sm font-semibold">
-          <span aria-hidden className="inline-block h-2.5 w-2.5 bg-red-700" />
-          Takeover
-        </p>
-        <button type="button" onClick={() => void supabase.auth.signOut()} className="text-xs text-neutral-500">
-          {me.username} · Sign out
-        </button>
-      </header>
-      <main className="min-h-0 flex-1 overflow-y-auto">
-        {tab === "updates" && <Updates token={session.access_token} />}
-        {tab === "clients" && <Clients />}
-        {tab === "chat" && <Chat me={me} open={openChat} onOpen={setOpenChat} />}
-      </main>
-      <nav aria-label="Sections" className="grid grid-cols-3 border-t border-neutral-800 pb-[env(safe-area-inset-bottom)]">
-        {(["updates", "clients", "chat"] as Tab[]).map((t) => (
-          <button key={t} type="button" aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)} className={`border-t-2 py-3.5 text-sm capitalize ${tab === t ? "border-red-700 font-semibold text-white" : "border-transparent text-neutral-500"}`}>
-            {t}
+    <div className="flex h-dvh bg-black text-white">
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-neutral-800 lg:flex">{nav}</aside>
+
+      {menu && (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <button type="button" aria-label="Close the menu" onClick={() => setMenu(false)} className="absolute inset-0 bg-black/70" />
+          <aside className="absolute inset-y-0 left-0 flex w-[78%] max-w-xs flex-col border-r border-neutral-800 bg-neutral-950">{nav}</aside>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center gap-3 border-b border-neutral-800 px-3 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] lg:px-6 lg:pb-4 lg:pt-4">
+          <button type="button" aria-label="Open the menu" aria-expanded={menu} onClick={() => setMenu(true)} className="flex h-10 w-10 items-center justify-center border border-neutral-800 text-white lg:hidden">
+            <Glyph name="menu" size={18} />
           </button>
-        ))}
-      </nav>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-xl font-semibold tracking-tight lg:text-2xl">{view === "dashboard" ? `Hello, ${me.username}` : title}</h1>
+            <p className="truncate text-xs text-neutral-500">{view === "dashboard" ? today : data.loading ? "Loading" : "Live"}</p>
+          </div>
+          <button type="button" aria-label="Updates" onClick={() => go("updates")} className="flex h-10 w-10 items-center justify-center border border-neutral-800 text-neutral-300 hover:text-white">
+            <Glyph name="bell" size={17} />
+          </button>
+        </header>
+        {data.problems.length > 0 && (
+          <div role="alert" className="border-b border-neutral-800 bg-neutral-950 px-4 py-2.5 text-sm leading-snug text-amber-400 lg:px-6">
+            {data.problems.join(" ")}
+          </div>
+        )}
+        <main className={`min-h-0 flex-1 ${view === "chat" ? "overflow-hidden" : "overflow-y-auto"}`}>
+          {view === "dashboard" && <Dashboard me={me} data={data} go={go} />}
+          {view === "tasks" && <Tasks me={me} data={data} />}
+          {view === "clients" && <Clients data={data} />}
+          {view === "money" && <Money data={data} />}
+          {view === "chat" && <Chat me={me} open={openChat} onOpen={setOpenChat} />}
+          {view === "updates" && <Updates data={data} token={token} />}
+        </main>
+      </div>
     </div>
   );
 }
@@ -239,299 +308,5 @@ function SignIn() {
         {usePassword ? "Use my PIN" : "Use my password"}
       </button>
     </form>
-  );
-}
-
-/**
- * The Updates tab: the notifications list, and the switch for notifications on this phone.
- * @param token The signed-in person's access token, for the routes that save this phone's subscription.
- */
-function Updates({ token }: { token: string }) {
-  const supabase = getAppSupabase();
-  const [rows, setRows] = useState<Update[] | null>(null);
-  const [error, setError] = useState("");
-  const load = useCallback(async () => {
-    const { data, error: failed } = await supabase.from("notifications").select("id, created_at, kind, title, body").order("created_at", { ascending: false }).limit(60);
-    if (failed) setError(/does not exist|could not find/i.test(failed.message) ? "The notifications table is not there yet. Run migrations/clients_hub_09.sql." : failed.message);
-    else setRows((data ?? []) as Update[]);
-  }, [supabase]);
-  useEffect(() => {
-    void load();
-    // Fresh whenever the app comes back to the front.
-    const onShow = () => document.visibilityState === "visible" && void load();
-    document.addEventListener("visibilitychange", onShow);
-    return () => document.removeEventListener("visibilitychange", onShow);
-  }, [load]);
-
-  return (
-    <div>
-      <PushSwitch token={token} />
-      {error && <p className="px-5 py-4 text-sm text-red-400">{error}</p>}
-      {rows && rows.length === 0 && <p className="px-5 py-8 text-neutral-500">Nothing yet. Invoices sent, paid and reminded will show here.</p>}
-      <ul className="divide-y divide-neutral-900">
-        {(rows ?? []).map((u) => (
-          <li key={u.id} className="px-5 py-4">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className={`${label} ${u.kind === "billing_failed" ? "text-red-400" : u.kind === "invoice_paid" ? "text-emerald-400" : ""}`}>{u.kind.replace(/_/g, " ")}</span>
-              <span className="shrink-0 text-xs text-neutral-600">{when(u.created_at)}</span>
-            </div>
-            <p className="mt-1.5 text-[15px] leading-snug text-white">{u.title}</p>
-            {u.body && <p className="mt-1 text-sm leading-snug text-neutral-400">{u.body}</p>}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/**
- * Turns notifications on or off for this phone. On an iPhone this only works once the app has been added to
- * the home screen, so it says so when the phone has no way to subscribe.
- * @param token The signed-in person's access token.
- */
-function PushSwitch({ token }: { token: string }) {
-  const [state, setState] = useState<"checking" | "unsupported" | "off" | "on" | "blocked">("checking");
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
-  useEffect(() => {
-    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return setState("unsupported");
-    if (Notification.permission === "denied") return setState("blocked");
-    void navigator.serviceWorker.ready.then((reg) => reg.pushManager.getSubscription()).then((sub) => setState(sub ? "on" : "off"));
-  }, []);
-
-  /** Asks the phone for permission, subscribes it, and saves the subscription on the site. */
-  const turnOn = async () => {
-    setBusy(true);
-    setNote("");
-    try {
-      if ((await Notification.requestPermission()) !== "granted") return setState("blocked");
-      const { key, error } = (await (await fetch("/api/push/key")).json()) as { key?: string; error?: string };
-      if (!key) throw new Error(error ?? "Push is not set up on the site yet.");
-      const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/"));
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
-      const res = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(sub.toJSON()) });
-      if (!res.ok) {
-        await sub.unsubscribe();
-        throw new Error(((await res.json()) as { error?: string }).error ?? "The site could not save this phone.");
-      }
-      setState("on");
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  /** Unsubscribes this phone and removes it from the site. */
-  const turnOff = async () => {
-    setBusy(true);
-    try {
-      const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
-      if (sub) {
-        await fetch("/api/push/subscribe", { method: "DELETE", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ endpoint: sub.endpoint }) });
-        await sub.unsubscribe();
-      }
-      setState("off");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (state === "checking" || state === "on") {
-    return state === "on" ? (
-      <div className="flex items-center justify-between border-b border-neutral-900 px-5 py-3">
-        <span className="text-sm text-neutral-400">Notifications are on for this phone.</span>
-        <button type="button" disabled={busy} onClick={() => void turnOff()} className="text-sm text-neutral-500 underline underline-offset-4">
-          Turn off
-        </button>
-      </div>
-    ) : null;
-  }
-  return (
-    <div className="border-b border-neutral-900 px-5 py-4">
-      {state === "unsupported" ? (
-        <p className="text-sm leading-snug text-neutral-400">
-          To get notifications on an iPhone, add this page to your home screen first: tap Share, then Add to Home Screen, and open Takeover from there.
-        </p>
-      ) : state === "blocked" ? (
-        <p className="text-sm leading-snug text-neutral-400">Notifications are blocked for Takeover on this phone. Allow them in Settings, then come back.</p>
-      ) : (
-        <button type="button" disabled={busy} onClick={() => void turnOn()} className="w-full bg-red-700 py-3 text-sm font-semibold text-white disabled:opacity-60">
-          {busy ? "Turning on" : "Turn on notifications for this phone"}
-        </button>
-      )}
-      {note && <p role="alert" className="mt-2 text-sm text-red-400">{note}</p>}
-    </div>
-  );
-}
-
-/** The Clients tab: each client with what they owe and what they have paid, from invoices linked to them. */
-function Clients() {
-  const supabase = getAppSupabase();
-  const [rows, setRows] = useState<ClientMoney[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    void (async () => {
-      const [clients, invoices] = await Promise.all([supabase.from("client_accounts").select("id, name, status").order("name"), supabase.from("invoices").select("status, subtotal, outcome, client_account_id").not("client_account_id", "is", null)]);
-      if (clients.error || invoices.error) return setError((clients.error ?? invoices.error)!.message);
-      const sums = new Map<string, { owed: number; paid: number }>();
-      for (const i of (invoices.data ?? []) as { status: string; subtotal: number | null; outcome: number | null; client_account_id: string }[]) {
-        const s = sums.get(i.client_account_id) ?? { owed: 0, paid: 0 };
-        const amount = Number(i.outcome ?? i.subtotal ?? 0);
-        if (i.status === "paid") s.paid += amount;
-        else s.owed += amount;
-        sums.set(i.client_account_id, s);
-      }
-      setRows(((clients.data ?? []) as { id: string; name: string; status: string }[]).map((c) => ({ ...c, owed: sums.get(c.id)?.owed ?? 0, paid: sums.get(c.id)?.paid ?? 0 })).sort((a, b) => b.owed - a.owed || b.paid - a.paid));
-    })();
-  }, [supabase]);
-  if (error) return <p className="px-5 py-4 text-sm text-red-400">{error}</p>;
-  if (!rows) return <p className="px-5 py-8 text-neutral-500">Loading</p>;
-  const owed = rows.reduce((a, r) => a + r.owed, 0);
-  return (
-    <div>
-      <div className="grid grid-cols-2 border-b border-neutral-900">
-        <div className="px-5 py-5">
-          <p className={label}>Owed to you</p>
-          <p className="mt-1.5 text-3xl font-semibold tabular-nums">{money(owed)}</p>
-        </div>
-        <div className="border-l border-neutral-900 px-5 py-5">
-          <p className={label}>Paid, all time</p>
-          <p className="mt-1.5 text-3xl font-semibold tabular-nums text-neutral-400">{money(rows.reduce((a, r) => a + r.paid, 0))}</p>
-        </div>
-      </div>
-      <ul className="divide-y divide-neutral-900">
-        {rows.map((c) => (
-          <li key={c.id} className="flex items-center gap-3 px-5 py-4">
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[15px] text-white">{c.name}</span>
-              <span className="block text-xs capitalize text-neutral-500">{c.status}</span>
-            </span>
-            <span className="text-right">
-              <span className={`block tabular-nums ${c.owed > 0 ? "text-amber-400" : "text-neutral-600"}`}>{c.owed > 0 ? `${money(c.owed)} owed` : "Nothing owed"}</span>
-              <span className="block text-xs tabular-nums text-neutral-500">{money(c.paid)} paid</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/**
- * The Chat tab: the list of conversations, or one conversation with its messages and a box to reply.
- * @param me The signed-in person.
- * @param open The conversation that is open, or null for the list.
- * @param onOpen Opens a conversation, or goes back to the list with null.
- */
-function Chat({ me, open, onOpen }: { me: Me; open: string | null; onOpen: (group: string | null) => void }) {
-  const supabase = getAppSupabase();
-  const [groups, setGroups] = useState<string[]>([]);
-  useEffect(() => {
-    void supabase
-      .from("dm_groups")
-      .select("name")
-      .contains("subscribers", [me.username])
-      .then(({ data }) => setGroups(((data ?? []) as { name: string }[]).map((g) => g.name)));
-  }, [supabase, me.username]);
-
-  if (open) return <Conversation me={me} group={open} onBack={() => onOpen(null)} />;
-  return (
-    <ul className="divide-y divide-neutral-900">
-      {["General", ...groups].map((g) => (
-        <li key={g}>
-          <button type="button" onClick={() => onOpen(g)} className="flex w-full items-center justify-between px-5 py-4 text-left">
-            <span className="text-[15px] text-white">{g === "General" ? "General" : g.split(/[-_,]/).filter((n) => n.trim() && n.trim().toLowerCase() !== me.username.toLowerCase()).join(", ") || g}</span>
-            <span aria-hidden className="text-neutral-600">›</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/**
- * One conversation: its last 60 messages, new ones as they arrive, and a box to reply.
- * @param me The signed-in person.
- * @param group "General", or a direct-message group's name.
- * @param onBack Goes back to the list.
- */
-function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: () => void }) {
-  const supabase = getAppSupabase();
-  const general = group === "General";
-  const table = general ? "cwa_chat" : "cwa_dm_chat";
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
-  const end = useRef<HTMLDivElement>(null);
-
-  const load = useCallback(async () => {
-    let q = supabase.from(table).select("msg_id, sent_by, created_at, message").order("msg_id", { ascending: false }).limit(60);
-    if (!general) q = q.eq("dm_group", group);
-    const { data, error: failed } = await q;
-    if (failed) setError(failed.message);
-    else setMessages(((data ?? []) as Message[]).reverse());
-  }, [supabase, table, general, group]);
-
-  useEffect(() => {
-    void load();
-    // New messages as they are sent, the same way the desktop app hears about them.
-    const channel = supabase
-      .channel(`phone-${table}-${group}`)
-      .on("postgres_changes", { event: "*", schema: "public", table }, () => void load())
-      .subscribe();
-    return () => void supabase.removeChannel(channel);
-  }, [supabase, table, group, load]);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages.length]);
-
-  /**
-   * Sends the reply.
-   * @param e The form's submit event.
-   */
-  const send = async (e: FormEvent) => {
-    e.preventDefault();
-    const text = draft.trim();
-    if (!text) return;
-    setSending(true);
-    setError("");
-    // The same row the desktop app writes.
-    const row: Record<string, unknown> = { sent_by: me.username, message: text, userAvatar: me.avatar, reply_to: null, reactions: {}, read_by: [me.username], company: "CodeWithAli", image_urls: null };
-    if (!general) row.dm_group = group;
-    const { error: failed } = await supabase.from(table).insert(row);
-    setSending(false);
-    if (failed) return setError(failed.message);
-    setDraft("");
-    void load();
-  };
-
-  return (
-    <div className="flex h-full flex-col">
-      <button type="button" onClick={onBack} className="border-b border-neutral-900 px-5 py-3 text-left text-sm text-neutral-400">
-        ‹ {general ? "General" : group}
-      </button>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {messages.map((m) => {
-          const mine = m.sent_by === me.username;
-          return (
-            <div key={m.msg_id} className={`mb-3 flex flex-col ${mine ? "items-end" : "items-start"}`}>
-              <span className="mb-1 text-[11px] text-neutral-600">
-                {mine ? "" : `${m.sent_by} · `}
-                {when(m.created_at)}
-              </span>
-              <span className={`max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-snug ${mine ? "bg-red-900/50 text-white" : "bg-neutral-900 text-neutral-100"}`}>{words(m.message) || "[attachment]"}</span>
-            </div>
-          );
-        })}
-        <div ref={end} />
-      </div>
-      {error && <p role="alert" className="px-5 pb-2 text-sm text-red-400">{error}</p>}
-      <form onSubmit={send} className="flex items-end gap-2 border-t border-neutral-900 px-3 py-3">
-        <textarea aria-label="Message" rows={1} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Message" className="max-h-32 min-h-11 flex-1 resize-none border border-neutral-800 bg-neutral-950 px-3 py-2.5 text-base text-white outline-none focus:border-red-700" />
-        <button type="submit" disabled={sending || !draft.trim()} className="h-11 bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-40">
-          Send
-        </button>
-      </form>
-    </div>
   );
 }
