@@ -77,10 +77,10 @@ export async function stripe<T = Record<string, unknown>>(method: "GET" | "POST"
  * @param method The HTTP method.
  * @param query The table and filters, e.g. "invoices?invoice_id=eq.12&select=*".
  * @param body For POST and PATCH: the row or the fields to set.
- * @returns The rows the call returned (PATCH and POST return the rows they touched).
+ * @returns The rows the call returned (PATCH, POST and DELETE return the rows they touched).
  * @throws UpstreamError when Supabase answers with an error.
  */
-export async function db<T = Record<string, unknown>>(method: "GET" | "POST" | "PATCH", query: string, body?: Record<string, unknown>): Promise<T[]> {
+export async function db<T = Record<string, unknown>>(method: "GET" | "POST" | "PATCH" | "DELETE", query: string, body?: Record<string, unknown>): Promise<T[]> {
   const base = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!base) throw new Error("SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL) is not set in the site's environment.");
   const key = env("SUPABASE_SERVICE_ROLE");

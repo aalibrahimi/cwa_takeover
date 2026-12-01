@@ -23,6 +23,12 @@ export interface InvoiceEmailProps {
   amount?: string;
   /** A Stripe payment link for this invoice. When given, the email has a "Pay online" button. Checked at the route. */
   payUrl?: string;
+  /** The sentence under the greeting. Defaults to "Attached you will find your invoice as a PDF." */
+  intro?: string;
+  /** A short summary of the work, in a paragraph of its own under the intro. Optional. */
+  summary?: string;
+  /** The work the invoice covers, one row each: the day, what was done and how long. Shown as a list under the facts. Optional. */
+  work?: { day: string; text: string; time: string }[];
 }
 
 const BRAND = {
@@ -33,7 +39,7 @@ const BRAND = {
   footerNote: "Sent from CodeWithAli · codewithali.com",
 };
 
-export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amount, payUrl }: InvoiceEmailProps) {
+export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amount, payUrl, intro, summary, work }: InvoiceEmailProps) {
   const facts: [string, string][] = [["Invoice", `#${invoiceId}`]];
   if (invoiceTitle) facts.push(["For", invoiceTitle]);
   if (amount) facts.push(["Amount", amount]);
@@ -52,7 +58,9 @@ export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amou
 
           <Section style={styles.content}>
             <Text style={styles.paragraph}>Dear {clientName},</Text>
-            <Text style={styles.paragraph}>Attached you will find your invoice as a PDF.</Text>
+            <Text style={styles.paragraph}>{intro ?? "Attached you will find your invoice as a PDF."}</Text>
+
+            {summary && <Text style={styles.paragraph}>{summary}</Text>}
 
             <Section style={styles.facts}>
               {facts.map(([k, v]) => (
@@ -62,6 +70,19 @@ export default function InvoiceEmail({ clientName, invoiceId, invoiceTitle, amou
                 </Text>
               ))}
             </Section>
+
+            {work && work.length > 0 && (
+              <Section style={styles.work}>
+                <Text style={styles.workHead}>What this covers</Text>
+                {work.map((w, i) => (
+                  <Text key={i} style={styles.workRow}>
+                    <span style={styles.workDay}>{w.day}</span>
+                    {w.text}
+                    <span style={styles.workTime}> · {w.time}</span>
+                  </Text>
+                ))}
+              </Section>
+            )}
 
             {payUrl && (
               <Section style={styles.pay}>
@@ -110,6 +131,11 @@ const styles = {
   facts: { margin: "6px 0 4px 0", padding: "12px 16px", background: "#fafafa", borderLeft: "3px solid #b91c1c" },
   fact: { fontSize: "14px", lineHeight: 1.5, margin: "0 0 4px 0", color: "#171717" },
   factLabel: { display: "inline-block", width: "72px", color: "#737373", fontSize: "12px" },
+  work: { margin: "16px 0 4px 0" },
+  workHead: { fontSize: "12px", fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase" as const, color: "#737373", margin: "0 0 8px 0" },
+  workRow: { fontSize: "14px", lineHeight: 1.5, margin: "0 0 6px 0", color: "#171717" },
+  workDay: { display: "inline-block", width: "56px", color: "#737373", fontSize: "12px" },
+  workTime: { color: "#737373", fontSize: "12px" },
   pay: { margin: "18px 0 4px 0" },
   payButton: { display: "inline-block", padding: "12px 22px", color: "#ffffff", fontSize: "15px", fontWeight: 600, textDecoration: "none", borderRadius: "6px" },
   payNote: { fontSize: "12px", lineHeight: 1.5, margin: "10px 0 0 0", color: "#737373" },
