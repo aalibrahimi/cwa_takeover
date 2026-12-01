@@ -29,9 +29,12 @@ export async function appUser(req: Request): Promise<AppUser | null> {
     if (!res.ok) return null;
     const id = ((await res.json()) as { id?: string }).id;
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
-    const [row] = await db<{ username: string | null; role_rank: number | null }>("GET", `employee?supa_id=eq.${id}&select=username,role_rank&order=role_rank.desc.nullslast&limit=1`);
-    if (!row) return null;
-    return { id, username: row.username ?? "", rank: Number(row.role_rank ?? 0) };
+    const rows = await db<{ username: string | null; role: string | null; role_rank: number | null }>("GET", `employee?supa_id=eq.${id}&select=username,role,role_rank`);
+    if (!rows.length) return null;
+    // The highest rank among a person's rows is theirs. A founder by role name counts as one even if the rank was never filled in.
+    const top = rows.sort((a, b) => Number(b.role_rank ?? 0) - Number(a.role_rank ?? 0))[0];
+    const founderByRole = rows.some((r) => ["ceo", "coo"].includes((r.role ?? "").trim().toLowerCase()));
+    return { id, username: top.username ?? "", rank: Math.max(Number(top.role_rank ?? 0), founderByRole ? FOUNDER_RANK : 0) };
   } catch (e) {
     console.error("[app auth] could not check the sign-in", e);
     return null;
