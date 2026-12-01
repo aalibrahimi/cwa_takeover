@@ -30,6 +30,7 @@
  *   500 { "error": "..." }          Stripe or the database could not be reached. Stripe retries later, which is what is wanted.
  */
 
+import { notify } from "../../../../lib/notify";
 import { Hono } from "hono";
 import { handle } from "hono/vercel";
 import { logger } from "hono/logger";
@@ -208,6 +209,7 @@ app.post("/webhook", async (c) => {
       await stripe("POST", `/payment_links/${session.payment_link}`, { active: "false" }).catch((e) => console.error("[stripe webhook] could not switch the link off", session.payment_link, e));
     }
     const emails = await sendPaymentEmails(invoice, paidCents, new Date(event.created * 1000), reference, event.livemode !== false);
+    await notify({ kind: "invoice_paid", title: `${invoice.client_name?.trim() || "A client"} paid invoice #${invoice.invoice_id}: ${usd(paidCents)}`, body: event.livemode === false ? "Sandbox payment: no real money moved." : "Paid by card through Stripe.", clientId: invoice.client_account_id, invoiceId: invoice.invoice_id });
     return c.json({ received: true, invoiceId, paid: true, emails });
   } catch (e) {
     // This payment's charge is already on another invoice (someone marked it by hand): nothing more to do.

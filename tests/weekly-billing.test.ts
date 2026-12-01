@@ -150,7 +150,7 @@ describe("a normal week", () => {
 
   test("sends one email to the client, with a PDF and the work it covers", async () => {
     await run();
-    const mails = to("api.resend.com");
+    const mails = mailsTo("ibrahim@example.com");
     expect(mails).toHaveLength(1);
     expect(String(mails[0].body!.text)).toContain("We polished the booking calendar");
     const mail = mails[0].body!;
@@ -178,7 +178,7 @@ describe("when there is nothing to do", () => {
     const { body } = await run();
     expect(body.results![0].status).toBe("nothing");
     expect(to("/invoices", "POST")).toHaveLength(0);
-    expect(to("api.resend.com")).toHaveLength(0);
+    expect(mailsTo("ibrahim@example.com")).toHaveLength(0);
     expect(to("/billing_runs", "POST")[0].body).toMatchObject({ status: "nothing" });
   });
 
@@ -322,7 +322,8 @@ describe("how often a client is billed", () => {
     world.lastRun = daysBefore(7);
     const first = await run();
     expect(first.body.results![0].status).toBe("not_due");
-    expect(writes()).toHaveLength(0);
+    expect(to("/invoices", "POST")).toHaveLength(0);
+    expect(mailsTo("ibrahim@example.com")).toHaveLength(0);
     world.lastRun = daysBefore(14);
     expect((await run()).body.results![0].status).toBe("sent");
   });
@@ -397,5 +398,21 @@ describe("POST /api/billing/run, from the app", () => {
   test("a test works for a client with no contact email yet", async () => {
     world.clients = [{ ...CLIENT, contact_email: null }];
     expect((await ask({ clientId: id, mode: "test", to: "ali@example.com" })).body.result).toMatchObject({ status: "test_sent" });
+  });
+});
+
+describe("after a full run", () => {
+  test("the founders get the week's summary, and a notification is recorded for the invoice", async () => {
+    await run();
+    const summaries = mailsTo("ali@example.com").filter((m) => String(m.body!.subject).startsWith("This week:"));
+    expect(summaries).toHaveLength(1);
+    expect(String(summaries[0].body!.text)).toContain("Revora #77 ($165.20)");
+    expect(to("/notifications", "POST").map((c) => c.body!.kind)).toEqual(["invoice_sent", "weekly_summary"]);
+  });
+
+  test("a dry run and a single-client run send no summary", async () => {
+    await run("?dry=1");
+    await run(`?client=${CLIENT.id}`);
+    expect(mailsTo("ali@example.com").filter((m) => String(m.body!.subject).startsWith("This week:"))).toHaveLength(0);
   });
 });

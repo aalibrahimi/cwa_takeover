@@ -31,6 +31,7 @@ import { render } from "@react-email/render";
 import InvoiceEmail from "../../../emails/invoice";
 import { getResend } from "../../app/api/email/signedRequest";
 import { askAxon, type AxonAsk } from "../axon";
+import { notify } from "../notify";
 import { MIN_CENTS, ensurePaymentLink } from "../../app/api/stripe/paymentLink";
 import { UpstreamError, db } from "../../app/api/stripe/shared";
 import { invoicePdf } from "./pdf";
@@ -317,6 +318,7 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
   const fail = async (why: string): Promise<ClientOutcome> => {
     const outcome: ClientOutcome = { ...made, status: "failed", detail: `Invoice #${invoiceId} was raised and its hours marked as billed, but ${why} Nothing was emailed. Send it from the app.` };
     await record(outcome, periodEnd);
+    await notify({ kind: "billing_failed", title: `${client.name}: the automatic invoice did not send`, body: outcome.detail, clientId: client.id, invoiceId });
     return outcome;
   };
 
@@ -401,6 +403,7 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
     console.error("[weekly-billing] sent, but could not add it to the timeline for", client.name, e);
   }
   await record(outcome, periodEnd);
+  await notify({ kind: "invoice_sent", title: `${client.name}: invoice #${invoiceId} sent, ${amount}`, body: `${showTime(draft.minutes)} of work, ${range}, emailed to ${to}.`, clientId: client.id, invoiceId });
   return outcome;
 }
 

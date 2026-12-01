@@ -5,7 +5,8 @@
  * summer. Bills every client that has automatic billing switched on in the Takeover desktop app
  * (client_accounts.auto_billing): raises the invoice from the unbilled hours, makes the Stripe payment
  * link, and emails the client the invoice with the PDF and the work it covers. What it does for one client,
- * and what happens when a step fails, is written at the top of src/lib/billing/run.ts.
+ * and what happens when a step fails, is written at the top of src/lib/billing/run.ts. After a full run the
+ * founders are emailed a summary of the week (src/lib/billing/summary.ts).
  *
  * Auth: Vercel Cron sends `Authorization: Bearer $CRON_SECRET`. Anything else gets 401. There is no other
  * way in: this route raises invoices and emails clients, so it is not open to the desktop app's signed
@@ -27,6 +28,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { runWeeklyBilling } from "../../../../lib/billing/run";
+import { sendWeeklySummary } from "../../../../lib/billing/summary";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,6 +58,10 @@ export async function GET(req: Request): Promise<Response> {
   try {
     const out = await runWeeklyBilling({ dry: url.searchParams.get("dry") === "1", onlyClientId: url.searchParams.get("client") ?? undefined, now: new Date() });
     console.log("[weekly-billing]", JSON.stringify(out));
+    // The whole run, for real: the founders get the week in one email. Not for a dry run or a single client,
+    // and not when every client was already handled, which means this is a repeat of a run that has reported.
+    const repeat = out.results.length > 0 && out.results.every((r) => r.status === "already");
+    if (!out.dry && !url.searchParams.get("client") && !repeat) await sendWeeklySummary(out.periodEnd, out.results, new Date());
     return Response.json(out);
   } catch (e) {
     // Reaching here means the list of clients could not be read at all, e.g. the migration has not been run.

@@ -42,6 +42,29 @@ On a client's page, the Automatic billing menu has two things that never bill an
 
 These go through `POST /api/billing/run`, which cannot run the real billing.
 
+## Reminders for unpaid invoices
+
+A second job runs every day at 17:00 UTC. For a client with **Remind about unpaid invoices** switched on,
+it sends a polite reminder 7 days after an invoice went out and one more at 14 days, then stops and emails
+you. It only touches invoices linked to that client, never older than 60 days, and never one that is paid.
+`/api/cron/invoice-reminders?dry=1` lists what would go without sending.
+
+## The Friday summary
+
+After each full run you and Hanif get one email: what was billed, what was paid in the last seven days,
+what is still owed (invoices linked to a client), and the hours each person logged.
+
+## The client's page
+
+A client can be given a private link, made in the app, to a page showing their invoices, what is paid, a
+pay button for what is not, and the work done in the last 60 days. Making a new link switches the old one
+off. The page is at `/c/<key>`.
+
+## Notifications
+
+Every invoice sent, paid, reminded or failed, and each summary, is written to the `notifications` table.
+The phone app will read and push from it.
+
 ## Before it can run
 
 - Run `migrations/billing_auto_01.sql` from the desktop repo in Supabase.
