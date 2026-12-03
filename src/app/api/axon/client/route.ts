@@ -28,6 +28,8 @@
  *   day_summaries  One short line per day of commits.                { days: { "YYYY-MM-DD": "..." } }
  *   cold_email     A first email to someone who is not a client yet.  { subject, body, followUpSubject, followUpBody }
  *   hours_note     What to write in a time entry: a rough note rewritten, or one written from commits.   { text }
+ *   advise         Where the company stands and what to do next, from its numbers.
+ *                  { read, moves: [{ title, why, firstStep }], customers: [{ idea, how }], watch }
  *
  * Responses:
  *   200 { "status": "ok", "task": "...", "result": { ... } }
@@ -123,6 +125,19 @@ const TASKS: Record<string, AxonAsk> = {
       "If `draft` is empty, write it from `commits`: name the two to four main things that were worked on. Leave out merges, dependency bumps and housekeeping. If `commits` is empty too, set `text` to an empty string.",
       "One or two plain sentences, under 220 characters. No first person, no hours or dates, no list markers.",
       'Shape: {"text":""}',
+    ].join("\n"),
+  },
+  advise: {
+    maxTokens: 1400,
+    keys: ["read", "moves"],
+    ask: [
+      "You are advising the founders of a very small software company (two or three people) that builds websites and software for clients and is trying to grow fast. The facts are its own numbers right now: `money`, `clients`, `work`, and `failingNow` (things that are broken or slipping). `goal` is what the founders say they are trying to do; if it is empty, assume the goal is more paying clients and steadier monthly income.",
+      "`read`: two or three sentences on where the company stands, built only from the facts. Name the one thing that matters most right now. If money has been earned and not collected (work not invoiced, invoices not paid), say so before anything about growth: collecting it is the fastest money there is.",
+      "`moves`: exactly three things to do next, most valuable first. Each has `title` (under 8 words, starts with a verb), `why` (one sentence that points at a number in the facts), and `firstStep` (one concrete action that takes under an hour and can be done today). Fix what is in `failingNow` before proposing anything new, when what is failing costs money or a client.",
+      "`customers`: two or three ways a company this size could find its next clients, each with `idea` (under 10 words) and `how` (one or two sentences, specific enough to start this week). Fit them to the facts: with few clients, lean on referrals from the ones it has and on direct outreach to businesses like them; if one client is most of the work (`shareOfHoursFromBusiestClient` near 1), say that is a risk and suggest how to reduce it.",
+      "`watch`: one sentence on the biggest risk in these numbers, or an empty string if there is none worth naming.",
+      "Rules: use only the numbers given, and say a number when you rely on one. Do not invent clients, people, markets, competitors, prices, statistics or results. Do not promise outcomes. No generic startup advice that would be true of any company; if you cannot tie a suggestion to the facts or the goal, leave it out. Plain words, no jargon, no exclamation marks.",
+      'Shape: {"read":"","moves":[{"title":"","why":"","firstStep":""}],"customers":[{"idea":"","how":""}],"watch":""}',
     ].join("\n"),
   },
   day_summaries: {
