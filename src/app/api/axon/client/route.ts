@@ -28,8 +28,9 @@
  *   day_summaries  One short line per day of commits.                { days: { "YYYY-MM-DD": "..." } }
  *   cold_email     A first email to someone who is not a client yet.  { subject, body, followUpSubject, followUpBody }
  *   hours_note     What to write in a time entry: a rough note rewritten, or one written from commits.   { text }
- *   advise         Where the company stands and what to do next, from its numbers.
+ *   advise         A briefing on the company: where it stands and what to do next, from who it is, its clients and its numbers.
  *                  { read, moves: [{ title, why, firstStep }], customers: [{ idea, how }], watch }
+ *   counsel        An answer to a question about the company, from the same facts.   { answer, steps: [{ title, how }], needs }
  *
  * Responses:
  *   200 { "status": "ok", "task": "...", "result": { ... } }
@@ -128,16 +129,37 @@ const TASKS: Record<string, AxonAsk> = {
     ].join("\n"),
   },
   advise: {
-    maxTokens: 1400,
+    maxTokens: 1600,
     keys: ["read", "moves"],
     ask: [
-      "You are advising the founders of a very small software company (two or three people) that builds websites and software for clients and is trying to grow fast. The facts are its own numbers right now: `money`, `clients`, `work`, and `failingNow` (things that are broken or slipping). `goal` is what the founders say they are trying to do; if it is empty, assume the goal is more paying clients and steadier monthly income.",
-      "`read`: two or three sentences on where the company stands, built only from the facts. Name the one thing that matters most right now. If money has been earned and not collected (work not invoiced, invoices not paid), say so before anything about growth: collecting it is the fastest money there is.",
-      "`moves`: exactly three things to do next, most valuable first. Each has `title` (under 8 words, starts with a verb), `why` (one sentence that points at a number in the facts), and `firstStep` (one concrete action that takes under an hour and can be done today). Fix what is in `failingNow` before proposing anything new, when what is failing costs money or a client.",
-      "`customers`: two or three ways a company this size could find its next clients, each with `idea` (under 10 words) and `how` (one or two sentences, specific enough to start this week). Fit them to the facts: with few clients, lean on referrals from the ones it has and on direct outreach to businesses like them; if one client is most of the work (`shareOfHoursFromBusiestClient` near 1), say that is a risk and suggest how to reduce it.",
-      "`watch`: one sentence on the biggest risk in these numbers, or an empty string if there is none worth naming.",
-      "Rules: use only the numbers given, and say a number when you rely on one. Do not invent clients, people, markets, competitors, prices, statistics or results. Do not promise outcomes. No generic startup advice that would be true of any company; if you cannot tie a suggestion to the facts or the goal, leave it out. Plain words, no jargon, no exclamation marks.",
-      'Shape: {"read":"","moves":[{"title":"","why":"","firstStep":""}],"customers":[{"idea":"","how":""}],"watch":""}',
+      "You are advising the founders of a very small software company. Everything you know about it is in the facts. `company.about` is the founders' own description of the company: what it builds, who for, what it has shipped, what kind of client it wants. `company.sells` is what it charges for every month. `clients` are its real clients by name: `about` says who each client is and what is being built for them, `projects` are the pieces of that work, and the numbers are hours, money owed and money unpaid. `leads` are people it is talking to. `money`, `work` and `failingNow` are its numbers and what is broken right now.",
+      "Be specific to this company. Use the client and project names. Reason from what the company has actually built: the kind of work in `clients[].about` and `projects` is what it can sell again, so say who else needs that kind of work, described concretely (what sort of business, how big, who to contact there, where such people can be found, and what the first message should say).",
+      "Read each client's `about` before suggesting anything about that client. Do not suggest asking a client for referrals, introductions or more work unless their `about` makes that realistic. A client that is itself a small startup is not a source of referrals; say what that relationship is good for instead (a case study, a public launch to point at, proof of what the company can build).",
+      "If `company.about` is empty, or a client's `about` is empty and your answer depends on it, do not guess and do not fall back to advice that would fit any company. Say exactly what you need to be told.",
+      "Things in `failingNow` that are a small fix (a token to re-enter, a setting) are not strategy: mention them in a clause at most. Money already earned and not collected comes before growth.",
+      "Use only what the facts say. Do not invent clients, people, markets, competitors, prices, statistics or results, and do not promise outcomes. No generic startup advice. Plain words, no jargon, no exclamation marks.",
+      "Write a briefing. `read`: two or three sentences on where the company stands, naming the one thing that matters most right now.",
+      "`moves`: exactly three things to do next, most valuable first. Each has `title` (under 8 words, starts with a verb), `why` (one sentence that points at a number or a client in the facts), and `firstStep` (one concrete action that takes under an hour and can be done today).",
+      "`customers`: two or three ways this company could find its next clients, each with `idea` (under 10 words) and `how` (two or three sentences: who exactly, where to find them, what to say). Base them on what it has built. If one client is nearly all of the work, say that is a risk.",
+      "`watch`: one sentence on the biggest risk in these facts, or an empty string.",
+      "Shape: {\"read\":\"\",\"moves\":[{\"title\":\"\",\"why\":\"\",\"firstStep\":\"\"}],\"customers\":[{\"idea\":\"\",\"how\":\"\"}],\"watch\":\"\"}",
+    ].join("\n"),
+  },
+  counsel: {
+    maxTokens: 1800,
+    keys: ["answer"],
+    ask: [
+      "You are advising the founders of a very small software company. Everything you know about it is in the facts. `company.about` is the founders' own description of the company: what it builds, who for, what it has shipped, what kind of client it wants. `company.sells` is what it charges for every month. `clients` are its real clients by name: `about` says who each client is and what is being built for them, `projects` are the pieces of that work, and the numbers are hours, money owed and money unpaid. `leads` are people it is talking to. `money`, `work` and `failingNow` are its numbers and what is broken right now.",
+      "Be specific to this company. Use the client and project names. Reason from what the company has actually built: the kind of work in `clients[].about` and `projects` is what it can sell again, so say who else needs that kind of work, described concretely (what sort of business, how big, who to contact there, where such people can be found, and what the first message should say).",
+      "Read each client's `about` before suggesting anything about that client. Do not suggest asking a client for referrals, introductions or more work unless their `about` makes that realistic. A client that is itself a small startup is not a source of referrals; say what that relationship is good for instead (a case study, a public launch to point at, proof of what the company can build).",
+      "If `company.about` is empty, or a client's `about` is empty and your answer depends on it, do not guess and do not fall back to advice that would fit any company. Say exactly what you need to be told.",
+      "Things in `failingNow` that are a small fix (a token to re-enter, a setting) are not strategy: mention them in a clause at most. Money already earned and not collected comes before growth.",
+      "Use only what the facts say. Do not invent clients, people, markets, competitors, prices, statistics or results, and do not promise outcomes. No generic startup advice. Plain words, no jargon, no exclamation marks.",
+      "Answer `question`. `earlier` holds the last one or two questions and your answers, so a follow-up can build on them; do not repeat them.",
+      "`answer`: the answer itself, in two to four short paragraphs separated by blank lines, written for this company and this question. Lead with the answer, not with background. If the question is about a channel or a tactic (LinkedIn, cold email, referrals, pricing), say how this company in particular should use it: who to look for, what their title and company look like, what to write to them, what to put on its own profile, and what to point at as proof from the work in `clients`.",
+      "`steps`: three to five steps to act on the answer, in order, each with `title` (under 8 words, starts with a verb) and `how` (one to three sentences, specific enough to do today). When a step is a message to send, write the message out, in the founders' voice, under 60 words.",
+      "`needs`: if you had to hold back because the facts did not say something (what the company wants to be known for, who a client is, what a good client looks like), ask for it in one sentence. Otherwise an empty string.",
+      "Shape: {\"answer\":\"\",\"steps\":[{\"title\":\"\",\"how\":\"\"}],\"needs\":\"\"}",
     ].join("\n"),
   },
   day_summaries: {
