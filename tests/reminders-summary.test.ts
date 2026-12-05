@@ -76,7 +76,8 @@ const run = async (query = "", secret = process.env.CRON_SECRET!) => {
   return { status: r.status, body: (await r.json()) as { results?: Json[] } };
 };
 const mailsTo = (address: string) => world.calls.filter((c) => c.url.includes("api.resend.com") && (c.body?.to as string[] | undefined)?.includes(address));
-const writes = () => world.calls.filter((c) => c.method !== "GET");
+/** Everything written, apart from the one row in job_runs that says the job ran: that row changes nothing for any client. */
+const writes = () => world.calls.filter((c) => c.method !== "GET" && !c.url.includes("/job_runs"));
 
 describe("when an invoice is reminded", () => {
   test("the rule: once at 7 days, once more at 14, never after 60, never a third time", () => {
@@ -104,7 +105,9 @@ describe("when an invoice is reminded", () => {
   test("with no client switched on, nothing else is read and nobody is emailed", async () => {
     world.clients = [];
     await run();
-    expect(world.calls).toHaveLength(1);
+    // One read of the clients, and the row that says the job ran.
+    expect(world.calls.filter((c) => !c.url.includes("/job_runs"))).toHaveLength(1);
+    expect(world.calls.filter((c) => c.url.includes("/job_runs"))[0].body).toMatchObject({ job: "invoice-reminders", ok: true, summary: "Nothing to remind" });
   });
 
   test("a first reminder goes to the client with the amount and the pay link, and is counted", async () => {

@@ -19,6 +19,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { runInvoiceReminders } from "../../../../lib/billing/reminders";
+import { countOf, recordJob } from "../../../../lib/jobRuns";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,12 +45,19 @@ function authorized(req: Request): boolean {
 
 export async function GET(req: Request): Promise<Response> {
   if (!authorized(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const dry = new URL(req.url).searchParams.get("dry") === "1";
   try {
-    const out = await runInvoiceReminders({ dry: new URL(req.url).searchParams.get("dry") === "1", now: new Date() });
+    const out = await runInvoiceReminders({ dry, now: new Date() });
     console.log("[invoice-reminders]", JSON.stringify(out));
+    if (!dry) {
+      const sent = out.results.filter((r) => r.status === "reminded" || r.status === "last_reminder").length;
+      const failed = out.results.filter((r) => r.status === "failed").length;
+      await recordJob("invoice-reminders", failed === 0, failed ? `${countOf(failed, "reminder")} did not go out, ${sent} sent` : sent ? `${countOf(sent, "reminder")} sent` : "Nothing to remind");
+    }
     return Response.json(out);
   } catch (e) {
     console.error("[invoice-reminders] run failed:", e);
+    if (!dry) await recordJob("invoice-reminders", false, e instanceof Error ? e.message : "The run failed.");
     return Response.json({ error: e instanceof Error ? e.message : "The run failed." }, { status: 500 });
   }
 }

@@ -29,6 +29,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { runWeeklyBilling } from "../../../../lib/billing/run";
 import { sendWeeklySummary } from "../../../../lib/billing/summary";
+import { countOf, recordJob } from "../../../../lib/jobRuns";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -62,10 +63,17 @@ export async function GET(req: Request): Promise<Response> {
     // and not when every client was already handled, which means this is a repeat of a run that has reported.
     const repeat = out.results.length > 0 && out.results.every((r) => r.status === "already");
     if (!out.dry && !url.searchParams.get("client") && !repeat) await sendWeeklySummary(out.periodEnd, out.results, new Date());
+    // The whole run records itself, so the desktop app can say when it last ran. A dry run or a single client is not the job.
+    if (!out.dry && !url.searchParams.get("client")) {
+      const sent = out.results.filter((r) => r.status === "sent").length;
+      const failed = out.results.filter((r) => r.status === "failed").length;
+      await recordJob("weekly-billing", failed === 0, failed ? `${countOf(failed, "invoice")} did not go out, ${sent} sent` : sent ? `${countOf(sent, "invoice")} sent` : "Nothing to bill");
+    }
     return Response.json(out);
   } catch (e) {
     // Reaching here means the list of clients could not be read at all, e.g. the migration has not been run.
     console.error("[weekly-billing] run failed:", e);
+    if (url.searchParams.get("dry") !== "1" && !url.searchParams.get("client")) await recordJob("weekly-billing", false, e instanceof Error ? e.message : "The run failed.");
     return Response.json({ error: e instanceof Error ? e.message : "The run failed." }, { status: 500 });
   }
 }

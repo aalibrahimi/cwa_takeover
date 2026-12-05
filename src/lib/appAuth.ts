@@ -20,7 +20,16 @@ export const FOUNDER_RANK = 99;
  * @returns The person, or null when there is no valid sign-in or no employee record for it.
  */
 export async function appUser(req: Request): Promise<AppUser | null> {
-  const token = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1]?.trim();
+  return userFromToken(/^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1]?.trim());
+}
+
+/**
+ * Works out whose Supabase access token this is. For routes where the bearer header already carries
+ * something else (the desktop app's signature), and the token comes in a header of its own.
+ * @param token The access token, or nothing.
+ * @returns The person, or null when there is no valid sign-in or no employee record for it.
+ */
+export async function userFromToken(token: string | undefined | null): Promise<AppUser | null> {
   const base = (process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, "");
   const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_SERVICE_ROLE;
   if (!token || !base || !anon) return null;

@@ -43,6 +43,12 @@ const world = {
   /** What the model stand-in answers with, as text, and with which status. */
   modelText: "",
   modelStatus: 200,
+  /** The client's last failed run that raised an invoice, for a retry. */
+  failedRun: null as Json | null,
+  /** Whether that invoice has gone out since. */
+  sentSince: false,
+  /** The rank of whoever the sign-in token belongs to. null means the token is not a valid sign-in. */
+  rank: 99 as number | null,
 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -61,7 +67,10 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
   if (url.startsWith("https://db.example/rest/v1/")) {
     const table = url.slice("https://db.example/rest/v1/".length).split("?")[0];
     if (method === "GET" && table === "client_accounts") return json(world.clients);
+    if (method === "GET" && table === "billing_runs" && url.includes("status=eq.failed")) return json(world.failedRun ? [world.failedRun] : []);
+    if (method === "GET" && table === "billing_runs" && url.includes("status=eq.sent")) return json(world.sentSince ? [{ id: "r" }] : []);
     if (method === "GET" && table === "billing_runs") return json(world.lastRun ? [{ period_end: world.lastRun }] : []);
+    if (method === "GET" && table === "employee" && url.includes("supa_id=eq.")) return json([{ username: "ali", role: "Engineer", role_rank: world.rank }]);
     if (method === "GET" && table === "employee") return json([{ email: "Ali@example.com" }, { email: "hanif@example.com" }, { email: null }]);
     if (method === "GET" && table === "time_entries") return json(world.entries);
     if (method === "GET" && table === "invoices") return json(world.invoice ? [world.invoice] : []);
@@ -77,6 +86,7 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
     if (method === "DELETE") return json([{ invoice_id: 77 }]);
     return json([{}], 201);
   }
+  if (url.startsWith("https://db.example/auth/v1/user")) return world.rank === null ? json({ message: "bad token" }, 401) : json({ id: "22222222-2222-4222-8222-222222222222" });
   if (url.includes("api.anthropic.com")) return world.modelStatus === 200 ? json({ content: [{ type: "text", text: world.modelText }] }) : json({ error: { message: "overloaded" } }, world.modelStatus);
   if (url.includes("api.stripe.com") && world.stripeFail) return json({ error: { message: "card network down" } }, 500);
   if (url.endsWith("/prices")) return json({ id: "price_1" });
@@ -87,6 +97,7 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
 
 let route: { GET: (r: Request) => Promise<Response> };
 let appRoute: { POST: (r: Request) => Promise<Response> };
+let nowRoute: { POST: (r: Request) => Promise<Response> };
 /** Today in Pacific time, the way the job names the period. */
 const TODAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 /** A day some days before today, YYYY-MM-DD. */
@@ -96,11 +107,12 @@ beforeAll(async () => {
   globalThis.fetch = fakeFetch as typeof fetch;
   route = await import("../src/app/api/cron/weekly-billing/route");
   appRoute = await import("../src/app/api/billing/run/route");
+  nowRoute = await import("../src/app/api/billing/now/route");
 });
 
 beforeEach(() => {
   globalThis.fetch = fakeFetch as typeof fetch;
-  Object.assign(world, { calls: [], clients: [{ ...CLIENT }], entries: [entry("a", "2026-11-24", 183, "Booking calendar"), entry("b", "2026-11-25", 100, "Rate import fix")], lastRun: null, marked: null, mailFail: false, stripeFail: false, invoice: null, modelText: '{"paragraphs":["We polished the booking calendar and fixed the rate import."]}', modelStatus: 200 });
+  Object.assign(world, { calls: [], clients: [{ ...CLIENT }], entries: [entry("a", "2026-11-24", 183, "Booking calendar"), entry("b", "2026-11-25", 100, "Rate import fix")], lastRun: null, marked: null, mailFail: false, stripeFail: false, invoice: null, failedRun: null, sentSince: false, rank: 99, modelText: '{"paragraphs":["We polished the booking calendar and fixed the rate import."]}', modelStatus: 200 });
 });
 
 /**
@@ -112,7 +124,8 @@ const run = async (query = "", secret = process.env.CRON_SECRET!) => {
   const r = await route.GET(new Request(`http://site/api/cron/weekly-billing${query}`, { headers: { authorization: `Bearer ${secret}` } }));
   return { status: r.status, body: (await r.json()) as { results?: Json[]; error?: string } };
 };
-const writes = () => world.calls.filter((c) => c.method !== "GET");
+/** Everything written, apart from the one row in job_runs that says the job ran: that row changes nothing for any client. */
+const writes = () => world.calls.filter((c) => c.method !== "GET" && !c.url.includes("/job_runs"));
 /** Emails sent to an address. */
 const mailsTo = (address: string) => world.calls.filter((c) => c.url.includes("api.resend.com") && (c.body?.to as string[] | undefined)?.includes(address));
 const to = (part: string, method?: string) => world.calls.filter((c) => c.url.includes(part) && (!method || c.method === method));
@@ -438,5 +451,96 @@ describe("after a full run", () => {
     await run("?dry=1");
     await run(`?client=${CLIENT.id}`);
     expect(mailsTo("ali@example.com").filter((m) => String(m.body!.subject).startsWith("This week:"))).toHaveLength(0);
+  });
+});
+
+describe("POST /api/billing/now", () => {
+  /**
+   * Calls the route the way the desktop app does: signed, with the signed-in person's token.
+   * @param body The JSON body.
+   * @param token The sign-in token, or null to send none.
+   * @param secret The signing secret; pass a wrong one to check the door.
+   */
+  const now = async (body: unknown, token: string | null = "user-token", secret = process.env.EMAIL_HMAC_SECRET!) => {
+    const raw = JSON.stringify(body);
+    const timestamp = new Date().toISOString();
+    const sig = createHmac("sha256", secret).update(`${timestamp}:${createHash("sha256").update(raw).digest("hex")}`).digest("hex");
+    const r = await nowRoute.POST(new Request("http://site/api/billing/now", { method: "POST", headers: { authorization: `Bearer ${sig}`, timestamp, "content-type": "application/json", ...(token ? { "x-user-token": token } : {}) }, body: raw }));
+    // A refused signature answers in plain text, not JSON.
+    return { status: r.status, body: (await r.json().catch(() => ({}))) as { result?: Json; error?: string } };
+  };
+
+  test("a wrong signature is refused before anything is read", async () => {
+    expect((await now({ clientId: CLIENT.id, mode: "bill" }, "user-token", "y".repeat(40))).status).toBe(401);
+    expect(world.calls).toHaveLength(0);
+  });
+
+  test("no sign-in, or one that is not valid, bills nobody", async () => {
+    expect((await now({ clientId: CLIENT.id, mode: "bill" }, null)).status).toBe(401);
+    world.rank = null;
+    expect((await now({ clientId: CLIENT.id, mode: "bill" })).status).toBe(401);
+    expect(writes()).toHaveLength(0);
+  });
+
+  test("someone who is not a founder is refused, and bills nobody", async () => {
+    world.rank = 50;
+    const { status } = await now({ clientId: CLIENT.id, mode: "bill" });
+    expect(status).toBe(403);
+    expect(writes()).toHaveLength(0);
+  });
+
+  test("a founder bills the client now, on a day already handled and with automatic billing off", async () => {
+    world.lastRun = TODAY;
+    world.clients = [{ ...CLIENT, auto_billing: false, billing_cadence: "monthly" }];
+    const { status, body } = await now({ clientId: CLIENT.id, mode: "bill" });
+    expect(status).toBe(200);
+    expect(body.result).toMatchObject({ status: "sent", invoiceId: 77, amountCents: 16520 });
+    expect(to("/invoices", "POST")).toHaveLength(1);
+    expect(mailsTo("ibrahim@example.com")).toHaveLength(1);
+  });
+
+  test("a retry sends the invoice the failed run raised, and raises nothing new", async () => {
+    world.failedRun = { invoice_id: 77, period_end: daysBefore(1) };
+    world.invoice = { invoice_id: 77, invoice_title: "Revora, Nov 24 to Nov 25", status: "pending", subtotal: 165.2, outcome: 165.2, item_1: "Hours, Nov 24 to Nov 25", qty_1: 4.72, payment_ref: null, payment_link_id: null, payment_link_url: null, payment_link_amount_cents: null };
+    const { status, body } = await now({ clientId: CLIENT.id, mode: "retry" });
+    expect(status).toBe(200);
+    expect(body.result).toMatchObject({ status: "sent", invoiceId: 77, amountCents: 16520, minutes: 283 });
+    expect(to("/invoices", "POST")).toHaveLength(0);
+    expect(to("/time_entries", "PATCH")).toHaveLength(0);
+    const [mail] = mailsTo("ibrahim@example.com");
+    expect(mail.body!.subject).toContain("Invoice #77");
+    expect(to("/billing_runs", "POST")[0].body).toMatchObject({ status: "sent", invoice_id: 77 });
+  });
+
+  test("a retry does nothing when there is no failed run, the invoice went out since, or it is paid", async () => {
+    expect((await now({ clientId: CLIENT.id, mode: "retry" })).body.result).toMatchObject({ status: "skipped" });
+    world.failedRun = { invoice_id: 77, period_end: daysBefore(1) };
+    world.sentSince = true;
+    expect((await now({ clientId: CLIENT.id, mode: "retry" })).body.result).toMatchObject({ status: "already" });
+    world.sentSince = false;
+    world.invoice = { invoice_id: 77, status: "paid", outcome: 165.2 };
+    expect((await now({ clientId: CLIENT.id, mode: "retry" })).body.result).toMatchObject({ status: "skipped" });
+    expect(world.calls.filter((c) => c.url.includes("api.resend.com"))).toHaveLength(0);
+  });
+
+  test("a retry that fails again says so and is recorded as failed", async () => {
+    world.failedRun = { invoice_id: 77, period_end: daysBefore(1) };
+    world.invoice = { invoice_id: 77, invoice_title: "Revora", status: "pending", subtotal: 165.2, outcome: 165.2, payment_ref: null, payment_link_id: null, payment_link_url: null, payment_link_amount_cents: null };
+    world.mailFail = true;
+    const { body } = await now({ clientId: CLIENT.id, mode: "retry" });
+    expect(body.result).toMatchObject({ status: "failed", invoiceId: 77 });
+    expect(to("/billing_runs", "POST")[0].body).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("the job records that it ran", () => {
+  test("a full run writes one row to job_runs, and a dry run or a single client does not", async () => {
+    await run();
+    expect(to("/job_runs", "POST")).toHaveLength(1);
+    expect(to("/job_runs", "POST")[0].body).toMatchObject({ job: "weekly-billing", ok: true, summary: "1 invoice sent" });
+    world.calls = [];
+    await run("?dry=1");
+    await run(`?client=${CLIENT.id}`);
+    expect(to("/job_runs", "POST")).toHaveLength(0);
   });
 });

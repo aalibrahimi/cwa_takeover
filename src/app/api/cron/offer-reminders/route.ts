@@ -39,6 +39,7 @@ import { render } from "@react-email/render";
 import { createClient } from "@supabase/supabase-js";
 import { timingSafeEqual } from "node:crypto";
 import OfferReminder, { type Brand } from "../../../../../emails/offer-reminder";
+import { countOf, recordJob } from "../../../../lib/jobRuns";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -160,6 +161,7 @@ export async function GET(req: Request): Promise<Response> {
     .limit(REMINDER_MAX_PER_RUN);
 
   if (error) {
+    await recordJob("offer-reminders", false, `The offers could not be read: ${error.message}`);
     return Response.json(
       { error: "DB query failed", detail: error.message },
       { status: 500 },
@@ -167,6 +169,7 @@ export async function GET(req: Request): Promise<Response> {
   }
 
   if (!stale || stale.length === 0) {
+    await recordJob("offer-reminders", true, "Nothing to remind");
     return Response.json({
       status: "ok",
       scanned: 0,
@@ -261,6 +264,7 @@ export async function GET(req: Request): Promise<Response> {
     }
   }
 
+  await recordJob("offer-reminders", errors.length === 0, errors.length ? `${countOf(errors.length, "reminder")} did not go out, ${sentCount} sent` : sentCount ? `${countOf(sentCount, "reminder")} sent` : "Nothing to remind");
   return Response.json({
     status: "ok",
     scanned: candidates.length,

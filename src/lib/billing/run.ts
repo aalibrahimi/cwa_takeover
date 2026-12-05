@@ -98,6 +98,8 @@ export interface RunOptions {
   includeOff?: boolean;
   /** Send a test invoice to this address in place of billing: nothing is raised, marked, linked or recorded. Needs onlyClientId. */
   testTo?: string;
+  /** Bill now: do not wait for the client's Friday, and bill again on a day already handled. Needs onlyClientId. For a founder asking from the app. */
+  force?: boolean;
   /** The moment of the run. The period ends on this day in Pacific time. */
   now: Date;
 }
@@ -164,15 +166,16 @@ async function record(outcome: ClientOutcome, periodEnd: string): Promise<void> 
  * @param dry True to change nothing.
  * @param copies Addresses that get a blind copy of the invoice email.
  * @param testTo Given, a test invoice is emailed to this address and nothing else happens: no invoice, no hours marked, no link, no record.
+ * @param force True to bill whatever is unbilled now, whether or not this is the client's day and whether or not the day was already handled.
  */
-export async function billClient(client: ClientRow, periodEnd: string, dry: boolean, copies: string[] = [], testTo?: string): Promise<ClientOutcome> {
+export async function billClient(client: ClientRow, periodEnd: string, dry: boolean, copies: string[] = [], testTo?: string, force = false): Promise<ClientOutcome> {
   const base = { clientId: client.id, client: client.name };
   const test = !!testTo;
 
   // The last run that sent an invoice or found nothing to bill decides two things: whether this period is
   // already done, and, for a client billed every two weeks, whether this Friday counts.
   const [last] = await db<{ period_end: string }>("GET", `billing_runs?client_id=eq.${client.id}&status=in.(sent,nothing)&select=period_end&order=period_end.desc&limit=1`);
-  if (!test) {
+  if (!test && !force) {
     if (last?.period_end === periodEnd) return { ...base, status: "already", detail: `Already handled for the period ending ${periodEnd}.` };
     const cadence = asCadence(client.billing_cadence);
     if (!isBillingDue(cadence, periodEnd, last?.period_end ?? null)) {
@@ -306,10 +309,53 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
     return fail(`only ${marked} of its ${draft.entryIds.length} entries could be marked, so its total may be wrong. Check it first.`);
   }
 
-  const link = await ensurePaymentLink(invoiceId);
-  if (!link.ok) return fail(`the payment link could not be made (${[link.error, link.providerCode].filter(Boolean).join(" ")}).`);
+  const sent = await deliver({ client, invoiceId, title, amountCents: draft.amountCents, minutes: draft.minutes, hours: String(draft.hours), rateCents, lineName: line.name, range, about, to, periodEnd, copies });
+  if (!sent.ok) return fail(sent.why);
+  const outcome: ClientOutcome = { ...made, status: "sent" };
+  await record(outcome, periodEnd);
+  return outcome;
+}
 
-  const pdf = pdfFor(invoiceId, link.url);
+/** Everything needed to send an invoice that already exists. */
+interface Delivery {
+  client: ClientRow;
+  invoiceId: number;
+  /** The invoice's title: the client and the days it covers. */
+  title: string;
+  amountCents: number;
+  minutes: number;
+  /** The hours on the invoice's one line, as printed. */
+  hours: string;
+  rateCents: number;
+  /** The name of the invoice's one line. */
+  lineName: string;
+  /** The days the work covers, in words: "Nov 24 to Nov 25". */
+  range: string;
+  /** What the client reads about the work. */
+  about: string[];
+  /** The client's address. */
+  to: string;
+  /** The period's last day, YYYY-MM-DD. */
+  periodEnd: string;
+  /** Addresses that get a blind copy. */
+  copies: string[];
+}
+
+/**
+ * Sends an invoice that already exists: makes its payment link, builds the PDF, emails the client, and puts
+ * it on the client's timeline. The Friday job, Bill now and Retry all send through here. It records nothing
+ * in billing_runs: the caller does, since only the caller knows whether this was a first try or a retry.
+ * @param d The invoice and who it goes to.
+ * @returns ok, or why it did not go out, in words that finish the sentence "the invoice was raised, but ...".
+ */
+async function deliver(d: Delivery): Promise<{ ok: true } | { ok: false; why: string }> {
+  const { client, invoiceId, title, about, to, periodEnd } = d;
+  const amount = showMoney(d.amountCents);
+  const clientName = client.contact_name?.trim() || client.name;
+  const link = await ensurePaymentLink(invoiceId);
+  if (!link.ok) return { ok: false, why: `the payment link could not be made (${[link.error, link.providerCode].filter(Boolean).join(" ")}).` };
+
+  const pdf = invoicePdf({ invoiceId, date: showDay(periodEnd, true), clientName, clientEmail: client.contact_email?.trim() || undefined, title, lineName: d.lineName, about, totalTime: showTime(d.minutes), hours: d.hours, rate: showMoney(d.rateCents), total: amount, payUrl: link.url });
 
   const intro = `Here is your invoice for work through ${showDay(periodEnd, true)}. The PDF is attached, and you can pay online with the button below.`;
   const text = [
@@ -323,7 +369,7 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
     "",
     "What this covers:",
     ...about.flatMap((p) => [p, ""]),
-    `Total time worked: ${showTime(draft.minutes)}`,
+    `Total time worked: ${showTime(d.minutes)}`,
     "",
     `Pay online: ${link.url}`,
     "",
@@ -332,13 +378,13 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
   ].join("\n");
   let html = "";
   try {
-    html = await render(InvoiceEmail({ clientName, invoiceId: String(invoiceId), invoiceTitle: title, amount, payUrl: link.url, intro, about, totalTime: showTime(draft.minutes) }));
+    html = await render(InvoiceEmail({ clientName, invoiceId: String(invoiceId), invoiceTitle: title, amount, payUrl: link.url, intro, about, totalTime: showTime(d.minutes) }));
   } catch (e) {
     // The plain-text body still goes out if rendering fails.
     console.error("[weekly-billing] react-email render failed:", e);
   }
   // Blind copies: the founders, plus anyone named in BILLING_COPY_TO. Never the client's own address twice.
-  const bcc = [...new Set([...copies, ...(process.env.BILLING_COPY_TO ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => EMAIL.test(s))])].filter((s) => s !== to.toLowerCase());
+  const bcc = [...new Set([...d.copies, ...(process.env.BILLING_COPY_TO ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => EMAIL.test(s))])].filter((s) => s !== to.toLowerCase());
   try {
     const { data, error } = await getResend().emails.send({
       from: FROM,
@@ -349,26 +395,65 @@ export async function billClient(client: ClientRow, periodEnd: string, dry: bool
       text,
       attachments: [{ filename: `Invoice-${invoiceId}.pdf`, content: pdf, contentType: "application/pdf" }],
     });
-    if (error || !data?.id) return fail(`the email was refused (${error?.message ?? "no message id"}).`);
+    if (error || !data?.id) return { ok: false, why: `the email was refused (${error?.message ?? "no message id"}).` };
   } catch (e) {
-    return fail(`the email could not be sent (${e instanceof Error ? e.message : String(e)}).`);
+    return { ok: false, why: `the email could not be sent (${e instanceof Error ? e.message : String(e)}).` };
   }
 
-  const outcome: ClientOutcome = { ...made, status: "sent" };
   try {
     await db("POST", "client_activity", {
       client_id: client.id,
       type: "invoice",
       title: `Invoice #${invoiceId} sent automatically, ${amount}`,
-      body: `${showTime(draft.minutes)} of work, ${range}, emailed to ${to} with a payment link.`,
+      body: `${showTime(d.minutes)} of work, ${d.range}, emailed to ${to} with a payment link.`,
       actor_name: "Automatic billing",
       metadata: { invoice_id: invoiceId, automatic: true },
     });
   } catch (e) {
     console.error("[weekly-billing] sent, but could not add it to the timeline for", client.name, e);
   }
-  await record(outcome, periodEnd);
-  await notify({ kind: "invoice_sent", title: `${client.name}: invoice #${invoiceId} sent, ${amount}`, body: `${showTime(draft.minutes)} of work, ${range}, emailed to ${to}.`, clientId: client.id, invoiceId });
+  await notify({ kind: "invoice_sent", title: `${client.name}: invoice #${invoiceId} sent, ${amount}`, body: `${showTime(d.minutes)} of work, ${d.range}, emailed to ${to}.`, clientId: client.id, invoiceId });
+  return { ok: true };
+}
+
+/**
+ * Sends the invoice a failed run already raised. The run failed after the invoice was saved and its hours
+ * marked, so nothing is raised again: the same invoice goes out, from the hours that are on it.
+ * @param clientId The client's id.
+ * @returns What happened: sent, failed again, or skipped with the reason there was nothing to retry.
+ */
+export async function retryClient(clientId: string): Promise<ClientOutcome> {
+  const [client] = await db<ClientRow>("GET", `client_accounts?id=eq.${clientId}&select=id,name,status,contact_name,contact_email,hourly_rate_cents,company,auto_billing&limit=1`);
+  if (!client) return { clientId, client: "", status: "skipped", detail: "There is no client with that id." };
+  const base = { clientId: client.id, client: client.name };
+  const [run] = await db<{ invoice_id: number | null; period_end: string }>("GET", `billing_runs?client_id=eq.${client.id}&status=eq.failed&invoice_id=not.is.null&select=invoice_id,period_end&order=ran_at.desc&limit=1`);
+  if (!run?.invoice_id) return { ...base, status: "skipped", detail: "No failed run with an invoice to send again." };
+  const invoiceId = Number(run.invoice_id);
+  const [later] = await db("GET", `billing_runs?client_id=eq.${client.id}&status=eq.sent&invoice_id=eq.${invoiceId}&select=id&limit=1`);
+  if (later) return { ...base, invoiceId, status: "already", detail: `Invoice #${invoiceId} has gone out since.` };
+  const [invoice] = await db<{ invoice_id: number; invoice_title: string | null; status: string; subtotal: number | null; outcome: number | null; item_1: string | null; qty_1: number | null }>("GET", `invoices?invoice_id=eq.${invoiceId}&select=invoice_id,invoice_title,status,subtotal,outcome,item_1,qty_1&limit=1`);
+  if (!invoice) return { ...base, invoiceId, status: "skipped", detail: `Invoice #${invoiceId} is no longer there.` };
+  if (invoice.status !== "pending") return { ...base, invoiceId, status: "skipped", detail: `Invoice #${invoiceId} is already ${invoice.status}.` };
+  const to = client.contact_email?.trim() ?? "";
+  if (!EMAIL.test(to)) return { ...base, invoiceId, status: "skipped", detail: "The client has no valid contact email." };
+
+  const entries = await db<BillableEntry>("GET", `time_entries?invoice_id=eq.${invoiceId}&select=id,date,duration_minutes,description,is_billable,invoice_id&order=date.asc`);
+  const minutes = entries.reduce((a, e) => a + Number(e.duration_minutes ?? 0), 0);
+  const amountCents = Math.round(Number(invoice.outcome ?? invoice.subtotal ?? 0) * 100);
+  const sums = { minutes, amountCents, invoiceId };
+  const from = entries[0]?.date;
+  const until = entries[entries.length - 1]?.date;
+  const range = !from || !until ? showDay(run.period_end) : from === until ? showDay(from) : `${showDay(from)} to ${showDay(until)}`;
+  const title = invoice.invoice_title?.trim() || `${client.name}, ${range}`;
+  const about = (await clientAccount(client.name, entries.map((e) => e.description), "invoice")).paragraphs;
+  const sent = await deliver({ client, invoiceId, title, amountCents, minutes, hours: String(invoice.qty_1 ?? Math.round((minutes / 60) * 100) / 100), rateCents: client.hourly_rate_cents ?? 0, lineName: invoice.item_1?.trim() || `Hours, ${range}`, range, about, to, periodEnd: run.period_end, copies: await founderEmails() });
+  if (!sent.ok) {
+    const outcome: ClientOutcome = { ...base, ...sums, status: "failed", detail: `Invoice #${invoiceId} was tried again, but ${sent.why} Nothing was emailed.` };
+    await record(outcome, run.period_end);
+    return outcome;
+  }
+  const outcome: ClientOutcome = { ...base, ...sums, status: "sent", detail: "Sent on a second try." };
+  await record(outcome, run.period_end);
   return outcome;
 }
 
@@ -382,7 +467,7 @@ export async function runWeeklyBilling(options: RunOptions): Promise<{ periodEnd
   const one = options.onlyClientId && /^[0-9a-f-]{36}$/i.test(options.onlyClientId) ? options.onlyClientId : undefined;
   const test = one && options.testTo ? options.testTo : undefined;
   // Every client that is switched on; or one named client, switched on or not, for a preview or a test from the app.
-  const which = one ? `id=eq.${one}${options.includeOff || test ? "" : "&auto_billing=is.true"}` : "auto_billing=is.true";
+  const which = one ? `id=eq.${one}${options.includeOff || test || options.force ? "" : "&auto_billing=is.true"}` : "auto_billing=is.true";
   const columns = "id,name,status,contact_name,contact_email,hourly_rate_cents,company,auto_billing";
   let clients: ClientRow[];
   try {
@@ -396,7 +481,7 @@ export async function runWeeklyBilling(options: RunOptions): Promise<{ periodEnd
   const results: ClientOutcome[] = [];
   for (const client of clients) {
     try {
-      results.push(await billClient(client, periodEnd, options.dry, copies, test));
+      results.push(await billClient(client, periodEnd, options.dry, copies, test, !!one && !!options.force));
     } catch (e) {
       // Anything unexpected for one client must not stop the others.
       const outcome: ClientOutcome = { clientId: client.id, client: client.name, status: "failed", detail: e instanceof Error ? e.message : String(e) };
