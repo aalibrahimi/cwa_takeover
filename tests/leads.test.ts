@@ -152,18 +152,33 @@ describe("researching one business", () => {
   const DRAFT = '{"about":"A family dental office in San Jose.","contactName":"","why":"Your site is not set up for phones.","subject":"Aster Dental on phones","body":"Hi team...","followUpSubject":"Following up","followUpBody":"One more thought..."}';
 
   test("reads the site, finds the address on the contact page, and passes only what it read as signals", async () => {
-    world.pages["https://asterdental.example/"] = '<html><head><title>Aster Dental</title></head><body><a href="/contact-us">Contact</a><p>Family dentistry.</p><footer>© 2019 Aster Dental <img src="logo@2x.png"></footer></body></html>';
+    world.pages["https://asterdental.example/"] = `<html><head><title>Aster Dental</title></head><body><a href="/contact-us">Contact</a><p>${"Family dentistry for every age, with gentle cleanings and checkups. ".repeat(8)}We also build sites with GoDaddy in mind.</p><footer><span>©</span> <span>2019</span> Aster Dental <img src="logo@2x.png"></footer></body></html>`;
     world.pages["https://asterdental.example/contact-us"] = '<a href="mailto:Hello@AsterDental.example?subject=Hi">Email us</a> or info@gmail.example';
     world.modelText = DRAFT;
     const { status, body } = await asFounder("research", { name: "Aster Dental", website: "asterdental.example", sender: SENDER });
     expect(status).toBe(200);
     const r = body.result as Json;
     expect(r.email).toBe("hello@asterdental.example");
-    expect(r.signals).toEqual({ mobileReady: false, secure: true, copyrightYear: 2019, builder: null, canActOnline: false });
+    // A link to a contact page is a way in, and a builder named in the text is not the builder.
+    expect(r.signals).toEqual({ mobileReady: false, secure: true, copyrightYear: 2019, builder: null, canActOnline: true, thin: false });
     expect(r.why).toBe("Your site is not set up for phones.");
     const facts = JSON.parse(String((world.calls.find((c) => c.url.includes("anthropic"))!.body!.messages as Json[])[0].content)) as Json;
     expect(facts.signals).toEqual(r.signals);
     expect((facts.sender as Json).proof).toEqual(["23 sites shipped"]);
+  });
+
+  test("a page with almost no text, as a site drawn by scripts has, yields no claim at all", async () => {
+    world.pages["https://spa.example/"] = '<html><head><title>App</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>';
+    world.modelText = DRAFT;
+    const { body } = await asFounder("research", { name: "Spa", website: "spa.example", sender: SENDER });
+    expect((body.result as Json).signals).toEqual({ mobileReady: true, secure: true, copyrightYear: null, builder: null, canActOnline: true, thin: true });
+  });
+
+  test("a page with no form, booking tool or contact link has no way in", async () => {
+    world.pages["https://bare.example/"] = `<html><head><meta name="viewport" content="width=device-width"></head><body><p>${"We fix bicycles of every kind in our shop on Main Street. ".repeat(10)}</p><a href="/about">About</a></body></html>`;
+    world.modelText = DRAFT;
+    const { body } = await asFounder("research", { name: "Bare", website: "bare.example", sender: SENDER });
+    expect((body.result as Json).signals).toMatchObject({ mobileReady: true, canActOnline: false, thin: false });
   });
 
   test("a site that cannot be opened, or an address on a private network, is refused and never fetched", async () => {

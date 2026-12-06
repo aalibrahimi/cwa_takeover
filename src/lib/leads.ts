@@ -147,8 +147,10 @@ export interface SiteSignals {
   copyrightYear: number | null;
   /** The site builder the page says it was made with, or null. */
   builder: string | null;
-  /** Whether the page has a form or a booking link, so a visitor can act without phoning. */
+  /** Whether the page has a form, a booking tool, or a link to a contact, booking or quote page. False only when there is no such way in at all. */
   canActOnline: boolean;
+  /** True when the page came back with almost no text, as a site drawn by scripts does. Nothing can be said about such a page, so every other signal is set to say nothing. */
+  thin: boolean;
 }
 
 /**
@@ -210,14 +212,21 @@ export function emailsIn(html: string, host: string): string[] {
  * @param url The address it was read from.
  */
 export function signalsOf(html: string, url: string): SiteSignals {
-  const years = [...html.matchAll(/(?:©|&copy;|copyright)[^<]{0,40}?(20\d{2})(?:\s*[-–]\s*(20\d{2}))?/gi)].map((m) => Number(m[2] ?? m[1]));
-  const builder = /<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)/i.exec(html)?.[1] ?? (/wixstatic|wix\.com/i.test(html) ? "Wix" : /squarespace/i.test(html) ? "Squarespace" : /godaddy|websitebuilder/i.test(html) ? "GoDaddy" : /weebly/i.test(html) ? "Weebly" : null);
+  // A page with almost no text was not really read: say nothing about it.
+  if (textOf(html).length < 400) return { mobileReady: true, secure: true, copyrightYear: null, builder: null, canActOnline: true, thin: true };
+  const years = [...html.matchAll(/(?:©|&copy;|&#169;|copyright)(?:\s|<[^>]+>|&nbsp;){0,6}(20\d{2})(?:\s*[-–]\s*(20\d{2}))?/gi)].map((m) => Number(m[2] ?? m[1]));
+  // Only what the page itself declares, or files it loads from a builder's own servers. A mention of a builder in the text is not one.
+  const declared = /<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)/i.exec(html)?.[1];
+  const builder = declared ?? (/static\.wixstatic\.com|static\.parastorage\.com/i.test(html) ? "Wix" : /static1\.squarespace\.com|squarespace-cdn\.com/i.test(html) ? "Squarespace" : /img1\.wsimg\.com/i.test(html) ? "GoDaddy" : /cdn\d*\.editmysite\.com/i.test(html) ? "Weebly" : null);
+  // Any way in counts: a form, a booking tool, or a link whose address or words point at contact, booking or a quote.
+  const wayIn = /<form[\s>]/i.test(html) || /calendly|acuityscheduling|booksy|zocdoc|opentable|cal\.com\//i.test(html) || /<a\b[^>]*href=["'][^"']*(contact|book|appointment|schedul|quote|consult|get-started|request)[^"']*["']/i.test(html) || /<(a|button)\b[^>]*>(?:\s|<[^>]+>)*(contact|book|schedule|request|get a quote|get started|make an appointment)/i.test(html);
   return {
     mobileReady: /<meta[^>]+name=["']viewport["']/i.test(html),
     secure: url.startsWith("https://"),
     copyrightYear: years.length ? Math.max(...years) : null,
     builder: builder ? builder.split(/[\s;,]/)[0].slice(0, 30) : null,
-    canActOnline: /<form[\s>]/i.test(html) || /calendly|acuity|booksy|zocdoc|opentable|book(ing)?[-_ ]?(now|online|appointment)/i.test(html),
+    canActOnline: wayIn,
+    thin: false,
   };
 }
 
@@ -292,7 +301,7 @@ export async function research(name: string, website: string, sender: Sender): P
         "A web studio is writing a first email to the business in `business`, which has never heard from it. `page` is text from the business's own home page and `signals` are facts worked out from that page.",
         "`about`: one plain sentence on what the business does, from `page` only.",
         "`contactName`: the owner's or lead person's name if `page` plainly gives one, otherwise an empty string. Never guess.",
-        `\`why\`: the one most useful, specific and true thing about their website, in one sentence, built only from \`signals\`: mobileReady false means the site is not set up for phones; secure false means it does not load over https; a copyrightYear more than two years before ${year} means the site has not been updated since then; canActOnline false means a visitor cannot book or enquire online. If none of these applies, set \`why\` to an empty string. Never comment on the design, speed or search ranking: they were not measured.`,
+        `\`why\`: the one most useful, specific and true thing about their website, in one sentence, built only from \`signals\`: mobileReady false means the home page is not set up for phones; secure false means the site does not load over https; a copyrightYear more than two years before ${year} means the footer still shows that year (say exactly that, not that the site is out of date). Do not use canActOnline or builder for this: they are not reliable enough to say to someone. If signals.thin is true, or none of these applies, set \`why\` to an empty string. Never comment on the design, speed or search ranking: they were not measured.`,
         "`subject`: under 60 characters, specific to them, no clickbait.",
         "`body`: under 110 words, plain text. Greet `contactName` by first name, or the team at the business. Open with `why` if there is one, said kindly and factually, otherwise with one sentence about what they do. Then what the studio offers, from `sender.offer`, in their terms. Evidence: only the statements in `sender.proof`, and none if it is empty. Never invent a client, a result, a number or a testimonial. No pressure, no flattery, no countdowns. End with one small ask: a reply or a short call.",
         "Sign off as `sender.name`. After the sign-off add a line that says they can reply \"no thanks\" and will not be written to again, then `sender.address` on its own line if it is not empty.",
