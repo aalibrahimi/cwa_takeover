@@ -4,8 +4,9 @@
  *   triage()          reads a contact-form message and says whether it is a possible client, someone
  *                     looking for a job, or spam. Only a possible client becomes a lead worth a notification.
  *   findBusinesses()  searches the web for businesses of a kind in a place and returns their names and sites.
- *   research()        opens one business's own website, reads what is plainly there (a contact address, whether
- *                     it is set up for phones, the year in its footer), and drafts a first email from that.
+ *   research()        opens one business's own website, lists what is plainly there that the studio could do
+ *                     something about (not set up for phones, a menu that is a PDF, ordering through a
+ *                     delivery app), works out what to offer this one business, and drafts a first email.
  *
  * Nothing here sends an email. The desktop app shows each draft to a founder, who sends it from their own
  * mailbox. A draft may only say what was read on the business's own site: research() works the signals out
@@ -231,6 +232,31 @@ export function signalsOf(html: string, url: string): SiteSignals {
 }
 
 /**
+ * What was found on a site that the studio could do something about, each as one plain sentence. Every one
+ * is something the code saw on the page, never a guess, and only things that are there are listed: a missing
+ * feature is not claimed, because a page can hide one from a reader like this.
+ * @param html The home page.
+ * @param signals What signalsOf worked out from it.
+ * @param emails The contact addresses found.
+ * @param now The current time, for how old a footer year is.
+ */
+export function findingsOf(html: string, signals: SiteSignals, emails: string[], now: Date = new Date()): string[] {
+  if (signals.thin) return [];
+  const out: string[] = [];
+  if (!signals.mobileReady) out.push("The home page has no mobile viewport setting, so it is not set up for phones.");
+  if (!signals.secure) out.push("The site does not load over https, so browsers mark it as not secure.");
+  if (signals.copyrightYear && signals.copyrightYear <= now.getFullYear() - 2) out.push(`The footer still shows the year ${signals.copyrightYear}.`);
+  const links = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,200}?)<\/a>/gi)].map((m) => ({ href: m[1], text: m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().toLowerCase() }));
+  const pdf = links.find((l) => /\.pdf(\?|#|$)/i.test(l.href) && /menu|price|service|brochure|catalog/i.test(`${l.href} ${l.text}`));
+  if (pdf) out.push(`The ${/menu/i.test(`${pdf.href} ${pdf.text}`) ? "menu" : /price/i.test(`${pdf.href} ${pdf.text}`) ? "price list" : "main information"} opens as a PDF file, which is hard to read on a phone.`);
+  const ordering = ["doordash", "ubereats", "grubhub", "postmates", "seamless"].filter((k) => links.some((l) => l.href.toLowerCase().includes(k)));
+  if (ordering.length) out.push(`Online ordering goes through ${ordering.map((k) => ({ doordash: "DoorDash", ubereats: "Uber Eats", grubhub: "Grubhub", postmates: "Postmates", seamless: "Seamless" })[k]).join(" and ")}, which ${ordering.length === 1 ? "takes" : "take"} a share of each order.`);
+  if (signals.builder && /^(wix|squarespace|godaddy|weebly)/i.test(signals.builder)) out.push(`The site is built on ${signals.builder.replace(/\.com$/i, "")}, a template builder.`);
+  if (emails[0] && /@(gmail|yahoo|hotmail|outlook|aol|icloud)\./i.test(emails[0])) out.push(`The contact address on the site is a personal ${emails[0].split("@")[1]} address, not one on their own domain.`);
+  return out;
+}
+
+/**
  * A page as plain text: no scripts, styles or tags.
  * @param html The page.
  */
@@ -247,8 +273,8 @@ function textOf(html: string): string {
 export interface Sender {
   /** The name to sign off with. */
   name: string;
-  /** What the studio is offering, in a sentence. */
-  offer: string;
+  /** What the studio does, in general: the kinds of work it takes on. What to offer one business is worked out from this and from what was found on their site. */
+  services: string;
   /** Statements the sender can honestly point to. Nothing else may be claimed. */
   proof: string[];
   /** The studio's postal address, put under the sign-off. */
@@ -262,9 +288,13 @@ export interface Researched {
   email: string | null;
   emails: string[];
   signals: SiteSignals;
+  /** Everything found on the site that the studio could do something about. */
+  findings: string[];
   about: string;
-  /** The one specific thing about their site the email opens with. Empty when nothing stood out. */
+  /** The one finding the email is built on. Empty when nothing was found. */
   why: string;
+  /** What the studio would do for this business, worked out from the finding and what the studio does. */
+  idea: string;
   contactName: string;
   subject: string;
   body: string;
@@ -292,27 +322,32 @@ export async function research(name: string, website: string, sender: Sender): P
     if (contact) emails = emailsIn(contact.html, host);
   }
   const signals = signalsOf(home.html, home.url);
-  const year = new Date().getFullYear();
+  const findings = findingsOf(home.html, signals, emails);
   const out = await askAxon(
     {
       maxTokens: 1100,
-      keys: ["about", "why", "subject", "body"],
+      keys: ["about", "why", "idea", "subject", "body"],
       ask: [
-        "A web studio is writing a first email to the business in `business`, which has never heard from it. `page` is text from the business's own home page and `signals` are facts worked out from that page.",
+        "A web studio is writing a first email to the business in `business`, which has never heard from it. `page` is text from the business's own home page. `findings` are things that were checked on their site and are true. `studio.services` is the kind of work the studio does.",
+        "Your job is to work out what the studio could do for this one business, and write the email from that.",
         "`about`: one plain sentence on what the business does, from `page` only.",
         "`contactName`: the owner's or lead person's name if `page` plainly gives one, otherwise an empty string. Never guess.",
-        `\`why\`: the one most useful, specific and true thing about their website, in one sentence, built only from \`signals\`: mobileReady false means the home page is not set up for phones; secure false means the site does not load over https; a copyrightYear more than two years before ${year} means the footer still shows that year (say exactly that, not that the site is out of date). Do not use canActOnline or builder for this: they are not reliable enough to say to someone. If signals.thin is true, or none of these applies, set \`why\` to an empty string. Never comment on the design, speed or search ranking: they were not measured.`,
-        "`subject`: under 60 characters, specific to them, no clickbait.",
-        "`body`: under 110 words, plain text. Greet `contactName` by first name, or the team at the business. Open with `why` if there is one, said kindly and factually, otherwise with one sentence about what they do. Then what the studio offers, from `sender.offer`, in their terms. Evidence: only the statements in `sender.proof`, and none if it is empty. Never invent a client, a result, a number or a testimonial. No pressure, no flattery, no countdowns. End with one small ask: a reply or a short call.",
-        "Sign off as `sender.name`. After the sign-off add a line that says they can reply \"no thanks\" and will not be written to again, then `sender.address` on its own line if it is not empty.",
-        "`followUpSubject` and `followUpBody`: a note for four days later, under 50 words, that adds one useful thought and does not guilt them. Same closing lines.",
-        'Shape: {"about":"","contactName":"","why":"","subject":"","body":"","followUpSubject":"","followUpBody":""}',
+        "`why`: the one finding from `findings` that matters most to this kind of business, in your own plain words, one sentence. Use only what a finding says. Never comment on the design, speed, search ranking or anything else that is not in `findings`: it was not checked. If `findings` is empty, set `why` to an empty string.",
+        "`idea`: the specific thing the studio would do about `why`, for this business, in one sentence: what would be built or changed, and what their customer could then do. It must be work that fits `studio.services`. Make it concrete to them, using what `page` says they sell or do. If `why` is empty, set `idea` to an empty string.",
+        "If `why` or `idea` is empty, set `subject`, `body`, `followUpSubject` and `followUpBody` to empty strings and stop. No email is better than a vague one.",
+        "The email is from one person, `sender.name`, who looked at their site for a couple of minutes and is writing by hand. It must read like that: first person singular, plain words, contractions are fine. It must not read like a campaign.",
+        "`body`, under 80 words, plain text, in this order. (1) A greeting: `contactName`'s first name, or the business's name. (2) One sentence saying `why` as a thing noticed while looking at their site, tied to something literal from `page` (a dish, a service, a location). Not a fault, not a compliment, not an assessment of their business. (3) `idea`, in one or two sentences. (4) At most one statement from `sender.proof`, in the sender's words, or none. Never invent a client, a result, a number or a testimonial. (5) One direct question they can answer in a line.",
+        "Never use these or anything like them: came across, reach out, reaching out, hope this finds you, like yours, businesses like, solid, impressive, great work, useful to you, any area where, open to, quick call, touch base, circle back, next level, we wanted to, I wanted to. No exclamation marks. No em dashes. No sentence that could be sent unchanged to another business.",
+        "Sign off with `sender.name` alone. If `sender.address` is not empty put it on its own line under the name. Add nothing after that: no line about unsubscribing or replying to opt out.",
+        "`subject`: under 50 characters, lower-key, about their site or business by name, the way a person would title a note. No clickbait, no question marks.",
+        "`followUpSubject` and `followUpBody`: a note for four days later, under 40 words, in the same voice, that adds one concrete thought and asks nothing new. Never say following up, checking in, circling back or bumping this.",
+        'Shape: {"about":"","contactName":"","why":"","idea":"","subject":"","body":"","followUpSubject":"","followUpBody":""}',
       ].join("\n"),
     },
-    JSON.stringify({ business: { name: name.slice(0, 120), website: `https://${host}` }, signals, page: textOf(home.html).slice(0, 3500), sender: { name: sender.name.slice(0, 80), offer: sender.offer.slice(0, 400), proof: sender.proof.slice(0, 6).map((p) => p.slice(0, 200)), address: sender.address.slice(0, 200) } }),
+    JSON.stringify({ business: { name: name.slice(0, 120), website: `https://${host}` }, findings, page: textOf(home.html).slice(0, 3500), studio: { services: sender.services.slice(0, 500) }, sender: { name: sender.name.slice(0, 80), proof: sender.proof.slice(0, 6).map((p) => p.slice(0, 200)), address: sender.address.slice(0, 200) } }),
   );
   if (!out.ok) return { ok: false, error: [out.error, out.providerCode].filter(Boolean).join(" ") };
   const r = out.result;
   const s = (k: string, max: number) => String(r[k] ?? "").trim().slice(0, max);
-  return { ok: true, result: { website: `https://${host}`, email: emails[0] ?? null, emails, signals, about: s("about", 300), why: s("why", 300), contactName: s("contactName", 80), subject: s("subject", 120), body: s("body", 2500), followUpSubject: s("followUpSubject", 120), followUpBody: s("followUpBody", 1500) } };
+  return { ok: true, result: { website: `https://${host}`, email: emails[0] ?? null, emails, signals, findings, about: s("about", 300), why: findings.length ? s("why", 300) : "", idea: findings.length ? s("idea", 400) : "", contactName: s("contactName", 80), subject: findings.length ? s("subject", 120) : "", body: findings.length ? s("body", 2500) : "", followUpSubject: findings.length ? s("followUpSubject", 120) : "", followUpBody: findings.length ? s("followUpBody", 1500) : "" } };
 }

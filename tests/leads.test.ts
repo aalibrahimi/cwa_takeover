@@ -148,8 +148,8 @@ describe("finding businesses", () => {
 });
 
 describe("researching one business", () => {
-  const SENDER = { name: "Ali", offer: "A faster site with online booking.", proof: ["23 sites shipped"], address: "San Jose, CA" };
-  const DRAFT = '{"about":"A family dental office in San Jose.","contactName":"","why":"Your site is not set up for phones.","subject":"Aster Dental on phones","body":"Hi team...","followUpSubject":"Following up","followUpBody":"One more thought..."}';
+  const SENDER = { name: "Ali", services: "Websites, online ordering and booking, and redesigns for local businesses.", proof: ["23 sites shipped"], address: "San Jose, CA" };
+  const DRAFT = '{"about":"A family dental office in San Jose.","contactName":"","why":"Your site is not set up for phones.","idea":"Rebuild the site so patients can book from a phone.","subject":"Aster Dental on phones","body":"Hi team...","followUpSubject":"Following up","followUpBody":"One more thought..."}';
 
   test("reads the site, finds the address on the contact page, and passes only what it read as signals", async () => {
     world.pages["https://asterdental.example/"] = `<html><head><title>Aster Dental</title></head><body><a href="/contact-us">Contact</a><p>${"Family dentistry for every age, with gentle cleanings and checkups. ".repeat(8)}We also build sites with GoDaddy in mind.</p><footer><span>©</span> <span>2019</span> Aster Dental <img src="logo@2x.png"></footer></body></html>`;
@@ -163,8 +163,19 @@ describe("researching one business", () => {
     expect(r.signals).toEqual({ mobileReady: false, secure: true, copyrightYear: 2019, builder: null, canActOnline: true, thin: false });
     expect(r.why).toBe("Your site is not set up for phones.");
     const facts = JSON.parse(String((world.calls.find((c) => c.url.includes("anthropic"))!.body!.messages as Json[])[0].content)) as Json;
-    expect(facts.signals).toEqual(r.signals);
+    // The model is handed only what was checked, and what the studio does. It is never handed an offer to repeat.
+    expect(facts.findings).toEqual(["The home page has no mobile viewport setting, so it is not set up for phones.", "The footer still shows the year 2019."]);
+    expect(r.findings).toEqual(facts.findings);
+    expect(r.idea).toBe("Rebuild the site so patients can book from a phone.");
+    expect((facts.studio as Json).services).toBe(SENDER.services);
     expect((facts.sender as Json).proof).toEqual(["23 sites shipped"]);
+  });
+
+  test("without a real line on what the studio does, no site is read", async () => {
+    const { status, body } = await asFounder("research", { name: "Aster Dental", website: "asterdental.example", sender: { ...SENDER, services: "f" } });
+    expect(status).toBe(400);
+    expect(String(body.error)).toContain("what the studio does");
+    expect(world.calls.filter((c) => c.url.includes("asterdental") || c.url.includes("anthropic"))).toHaveLength(0);
   });
 
   test("a page with almost no text, as a site drawn by scripts has, yields no claim at all", async () => {
@@ -172,6 +183,15 @@ describe("researching one business", () => {
     world.modelText = DRAFT;
     const { body } = await asFounder("research", { name: "Spa", website: "spa.example", sender: SENDER });
     expect((body.result as Json).signals).toEqual({ mobileReady: true, secure: true, copyrightYear: null, builder: null, canActOnline: true, thin: true });
+    // Nothing was found, so there is no email, whatever the model wrote.
+    expect(body.result).toMatchObject({ findings: [], why: "", idea: "", subject: "", body: "" });
+  });
+
+  test("finds a menu that is a PDF, ordering through a delivery app, and a personal contact address", async () => {
+    world.pages["https://toast.example/"] = `<html><head><meta name="viewport" content="width=device-width"></head><body><p>${"Brunch all day at our two locations, with fresh pastries and coffee. ".repeat(8)}</p><a href="/files/brunch-menu.pdf">Our <b>Menu</b></a><a href="https://www.doordash.com/store/toast">Order online</a><a href="mailto:toastcafe@gmail.com">Email</a><footer>© 2026 Toast</footer></body></html>`;
+    world.modelText = DRAFT;
+    const { body } = await asFounder("research", { name: "Toast", website: "toast.example", sender: SENDER });
+    expect((body.result as Json).findings).toEqual(["The menu opens as a PDF file, which is hard to read on a phone.", "Online ordering goes through DoorDash, which takes a share of each order.", "The contact address on the site is a personal gmail.com address, not one on their own domain."]);
   });
 
   test("a page with no form, booking tool or contact link has no way in", async () => {

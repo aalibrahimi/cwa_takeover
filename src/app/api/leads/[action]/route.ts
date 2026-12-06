@@ -15,8 +15,8 @@
  *
  *   research   Opens one business's website, reads what is plainly there and drafts a first email. Saves
  *              nothing and sends nothing: the desktop app shows the draft to a founder.
- *              Body: { name, website, sender: { name, offer, proof: string[], address } }
- *              200 { status: "ok", result: { email, emails, signals, about, why, contactName, subject, body, followUpSubject, followUpBody } }
+ *              Body: { name, website, sender: { name, services, proof: string[], address } }
+ *              200 { status: "ok", result: { email, emails, signals, findings, about, why, idea, contactName, subject, body, followUpSubject, followUpBody } }
  *
  * find and research cost money and read other people's websites, so they need both the desktop app's signed
  * request (../../email/signedRequest.ts) and, in `x-user-token`, the Supabase token of a signed-in CEO or COO.
@@ -113,8 +113,11 @@ app.post("/research", async (c) => {
   const website = text(asked.body.website, 200);
   const s = (asked.body.sender ?? {}) as Record<string, unknown>;
   if (!name || !website) return c.json({ error: "`name` and `website` are required." }, 400);
-  if (!text(s.name, 80) || !text(s.offer, 400)) return c.json({ error: "`sender.name` and `sender.offer` are required." }, 400);
-  const out = await research(name, website, { name: text(s.name, 80), offer: text(s.offer, 400), proof: Array.isArray(s.proof) ? s.proof.filter((p): p is string => typeof p === "string") : [], address: text(s.address, 200) });
+  if (!text(s.name, 80)) return c.json({ error: "`sender.name` is required." }, 400);
+  // The email can only be as concrete as the offer. A word or two produces a sentence that says nothing.
+  const services = text(s.services, 500) || text(s.offer, 500);
+  if (services.length < 20) return c.json({ error: "Say what the studio does first, in a sentence: the kinds of work it takes on." }, 400);
+  const out = await research(name, website, { name: text(s.name, 80), services, proof: Array.isArray(s.proof) ? s.proof.filter((p): p is string => typeof p === "string") : [], address: text(s.address, 200) });
   if (!out.ok) return c.json({ error: out.error }, 502);
   return c.json({ status: "ok", result: out.result });
 });
