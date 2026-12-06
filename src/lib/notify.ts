@@ -8,7 +8,7 @@
 import { db } from "../app/api/stripe/shared";
 import { pushToPhones } from "./push";
 
-export type NotificationKind = "invoice_sent" | "invoice_created" | "invoice_paid" | "invoice_reminded" | "billing_failed" | "weekly_summary" | "task_assigned" | "client_added";
+export type NotificationKind = "invoice_sent" | "invoice_created" | "invoice_paid" | "invoice_reminded" | "billing_failed" | "weekly_summary" | "task_assigned" | "client_added" | "lead_new";
 
 export interface NotificationInput {
   kind: NotificationKind;

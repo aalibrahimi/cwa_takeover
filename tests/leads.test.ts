@@ -1,0 +1,185 @@
+/**
+ * leads.test.ts. Messages from the contact form, and businesses found to write to.
+ *
+ *   bun test
+ *
+ * The model, the database and other people's websites are replaced by one fake `fetch`. What is checked:
+ * who may use each door, that a real enquiry is never dropped, that only what was read on a site is passed
+ * on as fact, and that nothing private can be fetched.
+ */
+import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { createHash, createHmac } from "node:crypto";
+
+process.env.EMAIL_HMAC_SECRET = "x".repeat(40);
+process.env.LEADS_INBOUND_SECRET = "s".repeat(40);
+process.env.SUPABASE_URL = "https://db.example";
+process.env.SUPABASE_SERVICE_ROLE = "service";
+process.env.ANTHROPIC_API_KEY = "sk-ant-fake";
+
+type Json = Record<string, unknown>;
+type Call = { method: string; url: string; body: Json | null };
+
+const world = {
+  calls: [] as Call[],
+  /** What the model answers with, as text. */
+  modelText: "",
+  modelStatus: 200,
+  /** The rank of whoever the sign-in token belongs to. null means the token is not valid. */
+  rank: 99 as number | null,
+  /** Pages of the websites that exist, by address. */
+  pages: {} as Record<string, string>,
+  dbFail: false,
+};
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+  const url = String(input instanceof Request ? input.url : input);
+  const method = init.method ?? "GET";
+  let body: Json | null = null;
+  try {
+    body = init.body ? (JSON.parse(String(init.body)) as Json) : null;
+  } catch {
+    /* not JSON */
+  }
+  world.calls.push({ method, url, body });
+  if (url.startsWith("https://db.example/auth/v1/user")) return world.rank === null ? json({}, 401) : json({ id: "22222222-2222-4222-8222-222222222222" });
+  if (url.startsWith("https://db.example/rest/v1/employee")) return json([{ username: "ali", role: "x", role_rank: world.rank }]);
+  if (url.startsWith("https://db.example/rest/v1/")) return world.dbFail ? json({ message: "relation does not exist" }, 404) : json([{}], 201);
+  if (url.includes("api.anthropic.com")) return world.modelStatus === 200 ? json({ content: [{ type: "text", text: world.modelText }], stop_reason: "end_turn" }) : json({ error: { message: "overloaded" } }, world.modelStatus);
+  if (url in world.pages) return new Response(world.pages[url], { status: 200, headers: { "content-type": "text/html" } });
+  return new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
+};
+
+let route: { POST: (r: Request) => Promise<Response> };
+beforeAll(async () => {
+  globalThis.fetch = fakeFetch as typeof fetch;
+  route = await import("../src/app/api/leads/[action]/route");
+});
+beforeEach(() => {
+  globalThis.fetch = fakeFetch as typeof fetch;
+  Object.assign(world, { calls: [], modelText: "", modelStatus: 200, rank: 99, pages: {}, dbFail: false });
+});
+
+const MESSAGE = { name: "Dana Reyes", email: "dana@northwind.example", company: "Northwind Dental", service: "Website Development", budget: "$5k to $10k", details: "We need a new site with online booking for our two offices before spring." };
+const saved = () => world.calls.filter((c) => c.method === "POST" && c.url.includes("/rest/v1/leads"));
+const told = () => world.calls.filter((c) => c.method === "POST" && c.url.includes("/rest/v1/notifications"));
+
+/**
+ * Posts a contact-form message the way the public website does.
+ * @param body The message.
+ * @param secret The shared secret; pass a wrong one to check the door.
+ */
+const inbound = async (body: unknown, secret = process.env.LEADS_INBOUND_SECRET!) => {
+  const r = await route.POST(new Request("http://site/api/leads/inbound", { method: "POST", headers: { "content-type": "application/json", "x-leads-secret": secret }, body: JSON.stringify(body) }));
+  return { status: r.status, body: (await r.json()) as Json };
+};
+
+/**
+ * Calls find or research the way the desktop app does.
+ * @param action "find" or "research".
+ * @param body The JSON body.
+ * @param token The sign-in token, or null to send none.
+ */
+const asFounder = async (action: string, body: unknown, token: string | null = "t") => {
+  const raw = JSON.stringify(body);
+  const timestamp = new Date().toISOString();
+  const sig = createHmac("sha256", process.env.EMAIL_HMAC_SECRET!).update(`${timestamp}:${createHash("sha256").update(raw).digest("hex")}`).digest("hex");
+  const r = await route.POST(new Request(`http://site/api/leads/${action}`, { method: "POST", headers: { authorization: `Bearer ${sig}`, timestamp, "content-type": "application/json", ...(token ? { "x-user-token": token } : {}) }, body: raw }));
+  return { status: r.status, body: (await r.json().catch(() => ({}))) as Json };
+};
+
+describe("a message from the contact form", () => {
+  test("without the shared secret nothing is read or saved", async () => {
+    expect((await inbound(MESSAGE, "w".repeat(40))).status).toBe(401);
+    expect(world.calls).toHaveLength(0);
+  });
+
+  test("a possible client is saved as a lead and the founders are told", async () => {
+    world.modelText = '{"kind":"lead","summary":"Wants a new site with online booking for two dental offices."}';
+    const { status, body } = await inbound(MESSAGE);
+    expect(status).toBe(200);
+    expect(body.kind).toBe("lead");
+    expect(saved()[0].body).toMatchObject({ source: "contact_form", kind: "lead", stage: "new", business: "Northwind Dental", contact_name: "Dana Reyes", email: "dana@northwind.example", domain: "northwind.example" });
+    expect(String(saved()[0].body!.why)).toContain("online booking");
+    expect(told()).toHaveLength(1);
+  });
+
+  test("a job seeker or spam is saved under its kind and nobody is told", async () => {
+    world.modelText = '{"kind":"job","summary":"Looking for a frontend internship."}';
+    expect((await inbound({ ...MESSAGE, details: "I am a developer looking for an internship at your studio." })).body.kind).toBe("job");
+    world.modelText = '{"kind":"spam","summary":"Selling backlinks."}';
+    expect((await inbound({ ...MESSAGE, details: "Buy 500 backlinks for your site today." })).body.kind).toBe("spam");
+    expect(saved().map((c) => c.body!.kind)).toEqual(["job", "spam"]);
+    expect(told()).toHaveLength(0);
+  });
+
+  test("when the model cannot be asked, the message is kept as a lead", async () => {
+    world.modelStatus = 529;
+    expect((await inbound(MESSAGE)).body.kind).toBe("lead");
+    expect(saved()).toHaveLength(1);
+  });
+
+  test("a message with no address or no text is refused, and a database failure is reported", async () => {
+    expect((await inbound({ ...MESSAGE, email: "not-an-address" })).status).toBe(400);
+    expect((await inbound({ ...MESSAGE, details: "" })).status).toBe(400);
+    world.dbFail = true;
+    world.modelText = '{"kind":"lead","summary":"x"}';
+    expect((await inbound(MESSAGE)).status).toBe(502);
+  });
+});
+
+describe("finding businesses", () => {
+  test("only a signed-in founder may search", async () => {
+    expect((await asFounder("find", { niche: "dentists", city: "San Jose" }, null)).status).toBe(401);
+    world.rank = 40;
+    expect((await asFounder("find", { niche: "dentists", city: "San Jose" })).status).toBe(403);
+    expect(world.calls.filter((c) => c.url.includes("anthropic"))).toHaveLength(0);
+  });
+
+  test("returns businesses with their own sites, without directories, repeats or ones already known", async () => {
+    world.modelText = JSON.stringify({ businesses: [{ name: "Aster Dental", website: "https://www.asterdental.example/about", about: "Family dentist." }, { name: "Yelp page", website: "https://www.yelp.com/biz/x", about: "" }, { name: "Aster again", website: "asterdental.example", about: "" }, { name: "Known", website: "https://known.example", about: "" }, { name: "Bright Smiles", website: "brightsmiles.example", about: "Cosmetic dentist." }] });
+    const { status, body } = await asFounder("find", { niche: "dentists", city: "San Jose", count: 5, exclude: ["known.example"] });
+    expect(status).toBe(200);
+    expect(body.businesses).toEqual([{ name: "Aster Dental", website: "https://asterdental.example", about: "Family dentist." }, { name: "Bright Smiles", website: "https://brightsmiles.example", about: "Cosmetic dentist." }]);
+    const asked = world.calls.find((c) => c.url.includes("anthropic"))!.body!;
+    expect((asked.tools as Json[])[0]).toMatchObject({ type: "web_search_20250305", max_uses: 4 });
+  });
+});
+
+describe("researching one business", () => {
+  const SENDER = { name: "Ali", offer: "A faster site with online booking.", proof: ["23 sites shipped"], address: "San Jose, CA" };
+  const DRAFT = '{"about":"A family dental office in San Jose.","contactName":"","why":"Your site is not set up for phones.","subject":"Aster Dental on phones","body":"Hi team...","followUpSubject":"Following up","followUpBody":"One more thought..."}';
+
+  test("reads the site, finds the address on the contact page, and passes only what it read as signals", async () => {
+    world.pages["https://asterdental.example/"] = '<html><head><title>Aster Dental</title></head><body><a href="/contact-us">Contact</a><p>Family dentistry.</p><footer>© 2019 Aster Dental <img src="logo@2x.png"></footer></body></html>';
+    world.pages["https://asterdental.example/contact-us"] = '<a href="mailto:Hello@AsterDental.example?subject=Hi">Email us</a> or info@gmail.example';
+    world.modelText = DRAFT;
+    const { status, body } = await asFounder("research", { name: "Aster Dental", website: "asterdental.example", sender: SENDER });
+    expect(status).toBe(200);
+    const r = body.result as Json;
+    expect(r.email).toBe("hello@asterdental.example");
+    expect(r.signals).toEqual({ mobileReady: false, secure: true, copyrightYear: 2019, builder: null, canActOnline: false });
+    expect(r.why).toBe("Your site is not set up for phones.");
+    const facts = JSON.parse(String((world.calls.find((c) => c.url.includes("anthropic"))!.body!.messages as Json[])[0].content)) as Json;
+    expect(facts.signals).toEqual(r.signals);
+    expect((facts.sender as Json).proof).toEqual(["23 sites shipped"]);
+  });
+
+  test("a site that cannot be opened, or an address on a private network, is refused and never fetched", async () => {
+    expect((await asFounder("research", { name: "Gone", website: "gone.example", sender: SENDER })).status).toBe(502);
+    world.calls = [];
+    for (const website of ["http://localhost:3000", "http://192.168.1.10", "http://intranet", "http://db.internal"]) expect((await asFounder("research", { name: "X", website, sender: SENDER })).status).toBe(502);
+    expect(world.calls.filter((c) => !c.url.startsWith("https://db.example"))).toHaveLength(0);
+  });
+
+  test("a redirect to a private address is not followed", async () => {
+    globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      if (url.startsWith("https://sneaky.example")) return new Response("", { status: 302, headers: { location: "http://localhost/admin" } });
+      return fakeFetch(input, init);
+    }) as typeof fetch;
+    expect((await asFounder("research", { name: "Sneaky", website: "sneaky.example", sender: SENDER })).status).toBe(502);
+    expect(world.calls.filter((c) => c.url.includes("localhost"))).toHaveLength(0);
+  });
+});
