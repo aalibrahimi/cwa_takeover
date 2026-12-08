@@ -9,7 +9,20 @@
  * It costs money, so it needs both the desktop app's signed request (../../email/signedRequest.ts) and, in
  * `x-user-token`, the Supabase token of a signed-in CEO or COO.
  *
- * Env: ANTHROPIC_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE, EMAIL_HMAC_SECRET.
+ * POST /api/social/publish
+ *
+ * Publishes one approved post to Instagram now, instead of waiting for its day. The post must already be
+ * approved in the app, which is the yes; this only moves the time up. Same two checks as above.
+ *   Body: { id }
+ *   200 { status: "ok" }   502 { error } with Instagram's reason, and the post is marked failed
+ *
+ * POST /api/social/insights
+ *
+ * Reads back from Instagram how the published posts have done and saves the numbers on each post, the same
+ * work the daily job does, for when a founder wants them now. Same two checks as above.
+ *   200 { status: "ok", read, failed, error? }
+ *
+ * Env: ANTHROPIC_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE, EMAIL_HMAC_SECRET, INSTAGRAM_ACCESS_TOKEN.
  */
 
 import { Hono } from "hono";
@@ -17,7 +30,9 @@ import { handle } from "hono/vercel";
 import { cors } from "hono/cors";
 import { readSignedBody } from "../../email/signedRequest";
 import { FOUNDER_RANK, userFromToken } from "../../../../lib/appAuth";
-import { draftWeek } from "../../../../lib/social";
+import { db } from "../../stripe/shared";
+import { draftWeek, publishPost } from "../../../../lib/social";
+import { refreshInsights } from "../../../../lib/socialInsights";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,6 +56,40 @@ app.post("/draft", async (c) => {
   const out = await draftWeek(Number(body.count) || 7, avoid);
   if (!out.ok) return c.json({ error: out.error }, 502);
   return c.json({ status: "ok", posts: out.posts });
+});
+
+app.post("/publish", async (c) => {
+  const raw = await readSignedBody(c);
+  const user = await userFromToken(c.req.header("x-user-token")?.trim());
+  if (!user) return c.json({ error: "Sign in to the app again, then retry." }, 401);
+  if (user.rank < FOUNDER_RANK) return c.json({ error: "Only the CEO or COO can do this." }, 403);
+  let id = "";
+  try {
+    id = String((JSON.parse(raw) as { id?: unknown }).id ?? "");
+  } catch {
+    return c.json({ error: "Body is not valid JSON." }, 400);
+  }
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return c.json({ error: "Which post?" }, 400);
+  const [post] = await db<{ id: string; caption: string; images: string[]; status: string }>("GET", `social_posts?select=id,caption,images,status&id=eq.${id}`);
+  if (!post) return c.json({ error: "That post is not there any more." }, 404);
+  if (post.status !== "approved") return c.json({ error: "Only an approved post can be published. Approve it first." }, 409);
+  const out = await publishPost(post.images ?? [], post.caption);
+  const now = new Date().toISOString();
+  if (!out.ok) {
+    await db("PATCH", `social_posts?id=eq.${id}`, { status: "failed", error: out.error, updated_at: now });
+    return c.json({ error: out.error }, 502);
+  }
+  await db("PATCH", `social_posts?id=eq.${id}`, { status: "published", published_at: now, publish_at: now, ig_media_id: out.id, error: null, updated_at: now });
+  return c.json({ status: "ok" });
+});
+
+app.post("/insights", async (c) => {
+  await readSignedBody(c);
+  const user = await userFromToken(c.req.header("x-user-token")?.trim());
+  if (!user) return c.json({ error: "Sign in to the app again, then retry." }, 401);
+  if (user.rank < FOUNDER_RANK) return c.json({ error: "Only the CEO or COO can do this." }, 403);
+  if (!process.env.INSTAGRAM_ACCESS_TOKEN) return c.json({ error: "INSTAGRAM_ACCESS_TOKEN is not set on the website." }, 503);
+  return c.json({ status: "ok", ...(await refreshInsights()) });
 });
 
 export const POST = handle(app);

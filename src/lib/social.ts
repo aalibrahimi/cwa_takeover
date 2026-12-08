@@ -222,3 +222,58 @@ export async function publishPost(images: string[], caption: string, waitMs = 50
   if (!done.ok || !done.json.id) return { ok: false, error: reason(done.json) };
   return { ok: true, id: String(done.json.id) };
 }
+
+/** What Instagram reports about one published post. A number is absent when Instagram did not give it. */
+export interface PostInsights {
+  /** Accounts that saw it. */
+  reach?: number;
+  /** Times it was shown. */
+  views?: number;
+  /** Times it was saved. */
+  saved?: number;
+  /** Times it was sent to someone. */
+  shares?: number;
+  likes?: number;
+  comments?: number;
+  /** Accounts that followed the page from this post. */
+  follows?: number;
+  /** Visits to the profile from this post. */
+  profile_visits?: number;
+}
+
+/** Everything asked for. Instagram refuses the whole request when one name is not offered for a post, so there is a shorter list to fall back on. */
+const METRICS = ["reach", "views", "saved", "shares", "likes", "comments", "follows", "profile_visits"] as const;
+const CORE_METRICS = ["reach", "saved", "shares", "likes", "comments"] as const;
+
+/**
+ * Reads the numbers out of Instagram's insights answer. Anything that is not one of the known names, or
+ * has no number, is left out, so a missing figure is never shown as zero.
+ * @param json What Instagram answered: { data: [{ name, values: [{ value }], total_value: { value } }] }.
+ */
+export function parseInsights(json: Record<string, unknown>): PostInsights {
+  const out: PostInsights = {};
+  for (const row of Array.isArray(json.data) ? (json.data as Record<string, unknown>[]) : []) {
+    const name = String(row?.name ?? "") as (typeof METRICS)[number];
+    if (!METRICS.includes(name)) continue;
+    const first = (Array.isArray(row.values) ? (row.values as { value?: unknown }[])[0]?.value : undefined) ?? (row.total_value as { value?: unknown } | undefined)?.value;
+    if (typeof first === "number" && Number.isFinite(first)) out[name] = first;
+  }
+  return out;
+}
+
+/**
+ * Asks Instagram how one published post has done.
+ * @param mediaId Instagram's id for the post.
+ * @returns The numbers; or why Instagram would not give them.
+ */
+export async function readInsights(mediaId: string): Promise<{ ok: true; insights: PostInsights } | { ok: false; error: string }> {
+  const token = process.env.INSTAGRAM_ACCESS_TOKEN;
+  if (!token) return { ok: false, error: "INSTAGRAM_ACCESS_TOKEN is not set on the website." };
+  let got = await ig("GET", `/${mediaId}/insights?metric=${METRICS.join(",")}`, token);
+  if (!got.ok) {
+    const first = reason(got.json);
+    got = await ig("GET", `/${mediaId}/insights?metric=${CORE_METRICS.join(",")}`, token);
+    if (!got.ok) return { ok: false, error: first };
+  }
+  return { ok: true, insights: parseInsights(got.json) };
+}

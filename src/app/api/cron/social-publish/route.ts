@@ -9,10 +9,13 @@
  *
  * Nothing is written or chosen here. This job only carries out a yes that was already given.
  *
+ * After publishing it reads back how the posts of the last two months have done (reach, saves, shares and
+ * the rest) and keeps the numbers on each post, so the app can show them.
+ *
  * Auth: `Authorization: Bearer <CRON_SECRET>`, which Vercel Cron sends.
  * Query: ?dry=1 lists what would go out and changes nothing.
  *
- * Needs in the database: migrations/social_01.sql (in the desktop repo).
+ * Needs in the database: migrations/social_01.sql, and social_02.sql for the numbers (in the desktop repo).
  * Env: CRON_SECRET, SUPABASE_URL, SUPABASE_SERVICE_ROLE, INSTAGRAM_ACCESS_TOKEN, INSTAGRAM_USER_ID.
  */
 
@@ -20,6 +23,7 @@ import { timingSafeEqual } from "node:crypto";
 import { db } from "../../stripe/shared";
 import { countOf, recordJob } from "../../../../lib/jobRuns";
 import { publishPost } from "../../../../lib/social";
+import { refreshInsights } from "../../../../lib/socialInsights";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,6 +87,8 @@ export async function GET(req: Request): Promise<Response> {
   }
   const failed = results.filter((r) => r.status === "failed").length;
   const sent = results.length - failed;
-  await recordJob("social-publish", failed === 0, failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published` : "Nothing to publish");
-  return Response.json({ results });
+  const insights = process.env.INSTAGRAM_ACCESS_TOKEN ? await refreshInsights() : { read: 0, failed: 0 };
+  const numbers = insights.read || insights.failed ? `. Numbers read for ${countOf(insights.read, "post")}${insights.failed ? `, not for ${insights.failed}: ${insights.error}` : ""}` : "";
+  await recordJob("social-publish", failed === 0, `${failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published` : "Nothing to publish"}${numbers}`);
+  return Response.json({ results, insights });
 }

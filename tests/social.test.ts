@@ -29,6 +29,12 @@ const world = {
   igFailAt: "" as string,
   /** What Instagram says about a container's status. */
   igStatus: "FINISHED",
+  /** Posts already on the page, as the insights refresh reads them. */
+  published: [] as Json[],
+  /** What Instagram answers when asked for a post's numbers; null refuses. */
+  insights: null as Json | null,
+  /** The post "publish now" finds by id. */
+  one: null as Json | null,
 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -45,11 +51,14 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
   world.calls.push({ method, url, body });
   if (url.startsWith("https://db.example/auth/v1/user")) return world.rank === null ? json({}, 401) : json({ id: "22222222-2222-4222-8222-222222222222" });
   if (url.startsWith("https://db.example/rest/v1/employee")) return json([{ username: "ali", role: "x", role_rank: world.rank }]);
+  if (method === "GET" && url.startsWith("https://db.example/rest/v1/social_posts") && url.includes("status=eq.published")) return json(world.published);
+  if (method === "GET" && url.startsWith("https://db.example/rest/v1/social_posts") && url.includes("&id=eq.")) return json(world.one ? [world.one] : []);
   if (method === "GET" && url.startsWith("https://db.example/rest/v1/social_posts")) return json(world.due);
   if (url.startsWith("https://db.example/rest/v1/")) return json([{}], 201);
   if (url.includes("api.anthropic.com")) return json({ content: [{ type: "text", text: world.modelText }], stop_reason: "end_turn" });
   if (url.startsWith("https://graph.facebook.com/") || url.startsWith("https://graph.instagram.com/")) {
     if (world.igFailAt && url.includes(world.igFailAt)) return json({ error: { message: "The image could not be fetched." } }, 400);
+    if (url.includes("/insights")) return world.insights ? json(world.insights) : json({ error: { message: "This token cannot read insights." } }, 400);
     if (url.includes("status_code")) return json({ status_code: world.igStatus });
     if (url.endsWith("/media_publish")) return json({ id: "ig_post_1" });
     return json({ id: `c${world.calls.filter((c) => c.url.endsWith("/media")).length}` });
@@ -68,7 +77,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   globalThis.fetch = fakeFetch as typeof fetch;
-  Object.assign(world, { calls: [], modelText: "", rank: 99, due: [], igFailAt: "", igStatus: "FINISHED" });
+  Object.assign(world, { calls: [], modelText: "", rank: 99, due: [], igFailAt: "", igStatus: "FINISHED", published: [], insights: null, one: null });
   process.env.INSTAGRAM_ACCESS_TOKEN = "EAAfake";
   process.env.INSTAGRAM_USER_ID = "777";
 });
@@ -94,6 +103,17 @@ const asFounder = async (body: unknown, token: string | null = "t") => {
   const timestamp = new Date().toISOString();
   const sig = createHmac("sha256", process.env.EMAIL_HMAC_SECRET!).update(`${timestamp}:${createHash("sha256").update(raw).digest("hex")}`).digest("hex");
   const r = await draftRoute.POST(new Request("http://site/api/social/draft", { method: "POST", headers: { authorization: `Bearer ${sig}`, timestamp, "content-type": "application/json", ...(token ? { "x-user-token": token } : {}) }, body: raw }));
+  return { status: r.status, body: (await r.json().catch(() => ({}))) as Json };
+};
+/**
+ * Asks for the numbers now, the way the desktop app does.
+ * @param token The sign-in token, or null to send none.
+ */
+const numbersNow = async (token: string | null = "t") => {
+  const raw = "{}";
+  const timestamp = new Date().toISOString();
+  const sig = createHmac("sha256", process.env.EMAIL_HMAC_SECRET!).update(`${timestamp}:${createHash("sha256").update(raw).digest("hex")}`).digest("hex");
+  const r = await draftRoute.POST(new Request("http://site/api/social/insights", { method: "POST", headers: { authorization: `Bearer ${sig}`, timestamp, "content-type": "application/json", ...(token ? { "x-user-token": token } : {}) }, body: raw }));
   return { status: r.status, body: (await r.json().catch(() => ({}))) as Json };
 };
 /** Runs the daily job with the cron secret. */
@@ -188,5 +208,76 @@ describe("the daily job", () => {
     expect(String((out.body as Json).waiting)).toContain("INSTAGRAM_ACCESS_TOKEN");
     expect(toInstagram()).toHaveLength(0);
     expect(patches()).toHaveLength(0);
+  });
+});
+
+describe("how a post has done", () => {
+  const ANSWER = { data: [{ name: "reach", values: [{ value: 412 }] }, { name: "saved", values: [{ value: 9 }] }, { name: "shares", total_value: { value: 3 } }, { name: "likes", values: [{}] }, { name: "made_up", values: [{ value: 5 }] }] };
+
+  test("only known numbers are kept, and one Instagram did not give is absent, not zero", () => {
+    expect(lib.parseInsights(ANSWER)).toEqual({ reach: 412, saved: 9, shares: 3 });
+    expect(lib.parseInsights({})).toEqual({});
+  });
+  test("the daily job saves the numbers on each published post", async () => {
+    world.published = [{ id: "p9", ig_media_id: "ig9" }];
+    world.insights = ANSWER;
+    const out = await cron();
+    expect((out.body as Json).insights).toEqual({ read: 1, failed: 0 });
+    expect(toInstagram()[0].url).toContain("/ig9/insights?metric=reach,views,saved");
+    expect(patches()[0].url).toContain("id=eq.p9");
+    expect(patches()[0].body).toMatchObject({ insights: { reach: 412, saved: 9, shares: 3 }, insights_error: null });
+  });
+  test("a refusal keeps the old numbers and records the reason, after one try with the shorter list", async () => {
+    world.published = [{ id: "p9", ig_media_id: "ig9" }];
+    const out = await cron();
+    expect((out.body as Json).insights).toEqual({ read: 0, failed: 1, error: "This token cannot read insights." });
+    expect(toInstagram()).toHaveLength(2);
+    expect(patches()[0].body).toEqual({ insights_error: "This token cannot read insights." });
+  });
+  test("asking for them now is for a signed-in founder only", async () => {
+    world.published = [{ id: "p9", ig_media_id: "ig9" }];
+    world.insights = ANSWER;
+    expect((await numbersNow(null)).status).toBe(401);
+    world.rank = 50;
+    expect((await numbersNow()).status).toBe(403);
+    expect(toInstagram()).toHaveLength(0);
+    world.rank = 99;
+    expect((await numbersNow()).body).toMatchObject({ status: "ok", read: 1, failed: 0 });
+  });
+});
+
+describe("POST /api/social/publish", () => {
+  const ID = "33333333-3333-4333-8333-333333333333";
+  /** @param body The JSON body. @param token The sign-in token, or null to send none. */
+  const now = async (body: unknown, token: string | null = "t") => {
+    const raw = JSON.stringify(body);
+    const timestamp = new Date().toISOString();
+    const sig = createHmac("sha256", process.env.EMAIL_HMAC_SECRET!).update(`${timestamp}:${createHash("sha256").update(raw).digest("hex")}`).digest("hex");
+    const r = await draftRoute.POST(new Request("http://site/api/social/publish", { method: "POST", headers: { authorization: `Bearer ${sig}`, timestamp, "content-type": "application/json", ...(token ? { "x-user-token": token } : {}) }, body: raw }));
+    return { status: r.status, body: (await r.json().catch(() => ({}))) as Json };
+  };
+
+  test("publishes an approved post now and marks it published", async () => {
+    world.one = { id: ID, caption: "Words.", images: ["https://cdn.example/1.jpg"], status: "approved" };
+    expect((await now({ id: ID })).body).toEqual({ status: "ok" });
+    expect(toInstagram().at(-1)?.url).toContain("/media_publish");
+    expect(patches()[0].body).toMatchObject({ status: "published", ig_media_id: "ig_post_1" });
+  });
+  test("a draft, a missing post or a non-founder never reaches Instagram", async () => {
+    world.one = { id: ID, caption: "Words.", images: ["https://cdn.example/1.jpg"], status: "draft" };
+    expect((await now({ id: ID })).status).toBe(409);
+    world.one = null;
+    expect((await now({ id: ID })).status).toBe(404);
+    expect((await now({ id: "nope" })).status).toBe(400);
+    world.rank = 50;
+    expect((await now({ id: ID })).status).toBe(403);
+    expect(toInstagram()).toHaveLength(0);
+  });
+  test("a refusal marks the post failed with Instagram's reason", async () => {
+    world.one = { id: ID, caption: "Words.", images: ["https://cdn.example/1.jpg"], status: "approved" };
+    world.igFailAt = "/media";
+    const out = await now({ id: ID });
+    expect(out.status).toBe(502);
+    expect(patches()[0].body).toMatchObject({ status: "failed", error: "The image could not be fetched." });
   });
 });
