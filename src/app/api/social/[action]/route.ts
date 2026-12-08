@@ -14,7 +14,9 @@
  * Publishes one approved post to Instagram now, instead of waiting for its day. The post must already be
  * approved in the app, which is the yes; this only moves the time up. Same two checks as above.
  *   Body: { id }
- *   200 { status: "ok" }   502 { error } with Instagram's reason, and the post is marked failed
+ *   200 { status: "ok", story: "published" | "none" | "failed", storyError? }
+ *   502 { error } with Instagram's reason, and the post is marked failed
+ * The post is also put on the page's story when the app made a story picture for it.
  *
  * POST /api/social/insights
  *
@@ -31,7 +33,7 @@ import { cors } from "hono/cors";
 import { readSignedBody } from "../../email/signedRequest";
 import { FOUNDER_RANK, userFromToken } from "../../../../lib/appAuth";
 import { db } from "../../stripe/shared";
-import { draftWeek, publishPost } from "../../../../lib/social";
+import { draftWeek, publishPost, publishStory } from "../../../../lib/social";
 import { refreshInsights } from "../../../../lib/socialInsights";
 
 export const runtime = "nodejs";
@@ -80,7 +82,8 @@ app.post("/publish", async (c) => {
     return c.json({ error: out.error }, 502);
   }
   await db("PATCH", `social_posts?id=eq.${id}`, { status: "published", published_at: now, publish_at: now, ig_media_id: out.id, error: null, updated_at: now });
-  return c.json({ status: "ok" });
+  const story = await publishStory(id);
+  return c.json({ status: "ok", story: story.story, storyError: story.story === "failed" ? story.error : undefined });
 });
 
 app.post("/insights", async (c) => {

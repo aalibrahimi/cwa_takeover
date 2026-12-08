@@ -106,7 +106,10 @@ export function checkPost(raw: unknown): DraftPost | null {
   // The model's own words may not carry a figure: those come only from FACTS.
   const own = [title, caption, ...slides.flatMap((s) => (s.kind === "stat" ? [] : s.kind === "hook" ? [s.headline, s.sub ?? ""] : s.kind === "list" ? [s.headline, ...s.items] : [s.headline, s.body]))];
   if (own.some((t) => FIGURE.test(t))) return null;
-  return { title, slides, caption };
+  // A closing question, on a line of its own, gives a reader something to answer. A post without a usable one keeps its caption as written.
+  const question = clean(r.question, 110);
+  const asks = question.endsWith("?") && !FIGURE.test(question);
+  return { title, slides, caption: asks ? `${caption}\n\n${question}` : caption };
 }
 
 /**
@@ -131,9 +134,10 @@ export async function draftWeek(count: number, avoid: string[]): Promise<{ ok: t
         '  {"kind":"fix","headline":"<under 80>","body":"<under 180, what to do>"}',
         "You may not write any number with a percent sign, 'percent', 'x times' or 'N out of N' anywhere. The only figures in a post are stat slides, by id. A post needs no stat slide.",
         "`caption`: 2 to 3 sentences in the same voice, ending with: Message me \"check\" and I will look at your site.",
+        "`question`: one short question the owner can answer in a few words about their own business, under 90 characters, ending with a question mark. It is put under the caption to start the comments. Not a yes or no question, and not about hiring anyone.",
         "`title`: a 3 to 6 word name for the post, not published.",
         "Do not repeat a problem from `already`. Make the posts different from each other.",
-        'Shape: {"posts":[{"title":"","slides":[],"caption":""}]}',
+        'Shape: {"posts":[{"title":"","slides":[],"caption":"","question":""}]}',
       ].join("\n"),
     },
     JSON.stringify({ facts: FACTS.map((f) => ({ id: f.id, says: `${f.stat} ${f.text}` })), already: avoid.slice(0, 60) }),
@@ -177,6 +181,24 @@ async function ig(method: "GET" | "POST", path: string, token: string, body?: Re
 const reason = (json: Record<string, unknown>) => String((json.error as { message?: string } | undefined)?.message ?? "Instagram refused without saying why.").slice(0, 300);
 
 /**
+ * Waits until Instagram has finished taking a container's pictures in, for about half a minute.
+ * @param container The container's id.
+ * @param token The access token.
+ * @param waitMs How long to wait between checks.
+ * @returns Nothing when it is ready; otherwise why it is not.
+ */
+async function ready(container: string, token: string, waitMs: number): Promise<string | null> {
+  for (let tries = 0; tries < 6; tries++) {
+    const status = await ig("GET", `/${container}?fields=status_code`, token);
+    const code = String(status.json.status_code ?? "");
+    if (code === "FINISHED" || code === "PUBLISHED") return null;
+    if (code === "ERROR" || code === "EXPIRED") return `Instagram could not take the pictures in (${code.toLowerCase()}).`;
+    if (tries < 5) await new Promise((r) => setTimeout(r, waitMs));
+  }
+  return "Instagram was still taking the pictures in after half a minute. It will be tried again tomorrow.";
+}
+
+/**
  * Publishes one post to the page: a carousel of its pictures, or a single picture when there is one.
  * Instagram fetches each picture from its address, so every address must be public and a JPEG.
  * @param images The pictures' public addresses, in order. 1 to 10.
@@ -208,15 +230,8 @@ export async function publishPost(images: string[], caption: string, waitMs = 50
     container = String(whole.json.id);
   }
 
-  // Instagram takes the pictures in before it will publish. Ask until it says finished, for about half a minute.
-  for (let tries = 0; tries < 6; tries++) {
-    const status = await ig("GET", `/${container}?fields=status_code`, token);
-    const code = String(status.json.status_code ?? "");
-    if (code === "FINISHED" || code === "PUBLISHED") break;
-    if (code === "ERROR" || code === "EXPIRED") return { ok: false, error: `Instagram could not take the pictures in (${code.toLowerCase()}).` };
-    if (tries === 5) return { ok: false, error: "Instagram was still taking the pictures in after half a minute. It will be tried again tomorrow." };
-    await new Promise((r) => setTimeout(r, waitMs));
-  }
+  const waited = await ready(container, token, waitMs);
+  if (waited) return { ok: false, error: waited };
 
   const done = await ig("POST", `/${user}/media_publish`, token, { creation_id: container });
   if (!done.ok || !done.json.id) return { ok: false, error: reason(done.json) };
@@ -276,4 +291,36 @@ export async function readInsights(mediaId: string): Promise<{ ok: true; insight
     if (!got.ok) return { ok: false, error: first };
   }
   return { ok: true, insights: parseInsights(got.json) };
+}
+
+/** The public bucket the desktop app keeps slide and story pictures in. */
+const BUCKET = "chat-images";
+
+/**
+ * Where a post's story picture is kept, if the app made one when the post was approved.
+ * @param postId The post.
+ */
+export const storyAddress = (postId: string) => `${(process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, "")}/storage/v1/object/public/${BUCKET}/social/${postId}/story.jpg`;
+
+/**
+ * Puts a post's story picture on the page's story, so followers see there is a new post. The story lasts a
+ * day. Instagram's publishing route cannot add a link or a sticker to it, so it is a plain picture.
+ * @param postId The post whose story picture to use.
+ * @param waitMs How long to wait between checks that Instagram has finished taking the picture in.
+ * @returns "published"; "none" when the post has no story picture (it was approved before stories existed); or why it did not go out.
+ */
+export async function publishStory(postId: string, waitMs = 5000): Promise<{ story: "published" | "none" } | { story: "failed"; error: string }> {
+  const token = process.env.INSTAGRAM_ACCESS_TOKEN;
+  const user = process.env.INSTAGRAM_USER_ID;
+  if (!token || !user) return { story: "failed", error: "INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_USER_ID are not set on the website." };
+  const image_url = storyAddress(postId);
+  const there = await fetch(image_url, { method: "HEAD" }).then((r) => r.ok).catch(() => false);
+  if (!there) return { story: "none" };
+  const made = await ig("POST", `/${user}/media`, token, { image_url, media_type: "STORIES" });
+  if (!made.ok || !made.json.id) return { story: "failed", error: reason(made.json) };
+  const waited = await ready(String(made.json.id), token, waitMs);
+  if (waited) return { story: "failed", error: waited };
+  const done = await ig("POST", `/${user}/media_publish`, token, { creation_id: String(made.json.id) });
+  if (!done.ok || !done.json.id) return { story: "failed", error: reason(done.json) };
+  return { story: "published" };
 }

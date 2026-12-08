@@ -33,6 +33,8 @@ const world = {
   published: [] as Json[],
   /** What Instagram answers when asked for a post's numbers; null refuses. */
   insights: null as Json | null,
+  /** Whether the app saved a story picture for the post. */
+  story: false,
   /** The post "publish now" finds by id. */
   one: null as Json | null,
 };
@@ -49,6 +51,7 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
     /* not JSON */
   }
   world.calls.push({ method, url, body });
+  if (url.startsWith("https://db.example/storage/v1/object/public/")) return new Response(null, { status: world.story ? 200 : 404 });
   if (url.startsWith("https://db.example/auth/v1/user")) return world.rank === null ? json({}, 401) : json({ id: "22222222-2222-4222-8222-222222222222" });
   if (url.startsWith("https://db.example/rest/v1/employee")) return json([{ username: "ali", role: "x", role_rank: world.rank }]);
   if (method === "GET" && url.startsWith("https://db.example/rest/v1/social_posts") && url.includes("status=eq.published")) return json(world.published);
@@ -77,7 +80,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   globalThis.fetch = fakeFetch as typeof fetch;
-  Object.assign(world, { calls: [], modelText: "", rank: 99, due: [], igFailAt: "", igStatus: "FINISHED", published: [], insights: null, one: null });
+  Object.assign(world, { calls: [], modelText: "", rank: 99, due: [], igFailAt: "", igStatus: "FINISHED", published: [], insights: null, one: null, story: false });
   process.env.INSTAGRAM_ACCESS_TOKEN = "EAAfake";
   process.env.INSTAGRAM_USER_ID = "777";
 });
@@ -259,7 +262,7 @@ describe("POST /api/social/publish", () => {
 
   test("publishes an approved post now and marks it published", async () => {
     world.one = { id: ID, caption: "Words.", images: ["https://cdn.example/1.jpg"], status: "approved" };
-    expect((await now({ id: ID })).body).toEqual({ status: "ok" });
+    expect((await now({ id: ID })).body).toEqual({ status: "ok", story: "none" });
     expect(toInstagram().at(-1)?.url).toContain("/media_publish");
     expect(patches()[0].body).toMatchObject({ status: "published", ig_media_id: "ig_post_1" });
   });
@@ -279,5 +282,28 @@ describe("POST /api/social/publish", () => {
     const out = await now({ id: ID });
     expect(out.status).toBe(502);
     expect(patches()[0].body).toMatchObject({ status: "failed", error: "The image could not be fetched." });
+  });
+});
+
+describe("the closing question and the story", () => {
+  const ID = "33333333-3333-4333-8333-333333333333";
+  test("a question goes under the caption on its own line, and one with a figure or no question mark is left off", () => {
+    expect(lib.checkPost({ ...GOOD, question: "What do callers ask you first?" })?.caption).toBe(`${GOOD.caption}\n\nWhat do callers ask you first?`);
+    expect(lib.checkPost({ ...GOOD, question: "Tell me below" })?.caption).toBe(GOOD.caption);
+    expect(lib.checkPost({ ...GOOD, question: "Do 90% of your calls come from the site?" })?.caption).toBe(GOOD.caption);
+  });
+  test("a post with a story picture also goes on the story, as a plain picture", async () => {
+    world.story = true;
+    world.due = [{ id: ID, title: "T", caption: "Words.", images: ["https://cdn.example/1.jpg"] }];
+    const out = await cron();
+    expect(out.body.results?.[0]).toMatchObject({ status: "published", story: "published" });
+    const story = toInstagram().find((c) => c.body?.media_type === "STORIES");
+    expect(story?.body).toEqual({ image_url: `https://db.example/storage/v1/object/public/chat-images/social/${ID}/story.jpg`, media_type: "STORIES" });
+  });
+  test("a post without one is published all the same, and no story is tried", async () => {
+    world.due = [{ id: ID, title: "T", caption: "Words.", images: ["https://cdn.example/1.jpg"] }];
+    const out = await cron();
+    expect(out.body.results?.[0]).toMatchObject({ status: "published", story: "none" });
+    expect(toInstagram().some((c) => c.body?.media_type === "STORIES")).toBe(false);
   });
 });

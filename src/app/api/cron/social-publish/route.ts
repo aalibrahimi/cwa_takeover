@@ -9,6 +9,8 @@
  *
  * Nothing is written or chosen here. This job only carries out a yes that was already given.
  *
+ * A post that goes out is also put on the page's story, when the app made a story picture for it.
+ *
  * After publishing it reads back how the posts of the last two months have done (reach, saves, shares and
  * the rest) and keeps the numbers on each post, so the app can show them.
  *
@@ -22,7 +24,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { db } from "../../stripe/shared";
 import { countOf, recordJob } from "../../../../lib/jobRuns";
-import { publishPost } from "../../../../lib/social";
+import { publishPost, publishStory } from "../../../../lib/social";
 import { refreshInsights } from "../../../../lib/socialInsights";
 
 export const runtime = "nodejs";
@@ -74,12 +76,16 @@ export async function GET(req: Request): Promise<Response> {
     return Response.json({ waiting: "INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_USER_ID are not set on the website. The approved posts are kept.", due: due.map((d) => d.title) });
   }
 
-  const results: { title: string; status: "published" | "failed"; detail?: string }[] = [];
+  const results: { title: string; status: "published" | "failed"; detail?: string; story?: string }[] = [];
+  let stories = 0;
   for (const post of due) {
     const out = await publishPost(post.images ?? [], post.caption);
     if (out.ok) {
       await db("PATCH", `social_posts?id=eq.${post.id}`, { status: "published", published_at: new Date().toISOString(), ig_media_id: out.id, error: null, updated_at: new Date().toISOString() });
-      results.push({ title: post.title, status: "published" });
+      // The story is an extra. A post that is out stays out whatever happens to its story.
+      const story = await publishStory(post.id);
+      if (story.story === "published") stories++;
+      results.push({ title: post.title, status: "published", story: story.story === "failed" ? `failed: ${story.error}` : story.story });
     } else {
       await db("PATCH", `social_posts?id=eq.${post.id}`, { status: "failed", error: out.error, updated_at: new Date().toISOString() });
       results.push({ title: post.title, status: "failed", detail: out.error });
@@ -89,6 +95,6 @@ export async function GET(req: Request): Promise<Response> {
   const sent = results.length - failed;
   const insights = process.env.INSTAGRAM_ACCESS_TOKEN ? await refreshInsights() : { read: 0, failed: 0 };
   const numbers = insights.read || insights.failed ? `. Numbers read for ${countOf(insights.read, "post")}${insights.failed ? `, not for ${insights.failed}: ${insights.error}` : ""}` : "";
-  await recordJob("social-publish", failed === 0, `${failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published` : "Nothing to publish"}${numbers}`);
+  await recordJob("social-publish", failed === 0, `${failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published${stories ? `, ${countOf(stories, "story")} too` : ""}` : "Nothing to publish"}${numbers}`);
   return Response.json({ results, insights });
 }
