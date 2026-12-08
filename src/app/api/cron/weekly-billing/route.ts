@@ -1,8 +1,9 @@
 /**
  * GET /api/cron/weekly-billing
  *
- * Vercel Cron target. Runs every Friday at 23:00 UTC (see vercel.json): 3 PM Pacific in winter, 4 PM in
- * summer. Bills every client that has automatic billing switched on in the Takeover desktop app
+ * Vercel Cron target. Runs every Friday at 3 PM Pacific. Cron is in UTC and does not follow daylight saving,
+ * so vercel.json starts it at 22:00 UTC (through ../weekly-billing-summer) and at 23:00 UTC, and whichever
+ * is not 3 PM Pacific that week answers "not the hour" and does nothing. Bills every client that has automatic billing switched on in the Takeover desktop app
  * (client_accounts.auto_billing): raises the invoice from the unbilled hours, makes the Stripe payment
  * link, and emails the client the invoice with the PDF and the work it covers. What it does for one client,
  * and what happens when a step fails, is written at the top of src/lib/billing/run.ts. After a full run the
@@ -15,6 +16,7 @@
  * Query (both optional, for checking by hand with the same secret):
  *   ?dry=1          work out what would be billed and change nothing
  *   ?client=<uuid>  one client only
+ *   ?force=1        run now, whatever the hour
  *
  * Needs in the database: migrations/billing_auto_01.sql (in the desktop repo).
  *
@@ -27,6 +29,7 @@
  */
 
 import { timingSafeEqual } from "node:crypto";
+import { isBillingHour } from "../../../../lib/billing/rules";
 import { runWeeklyBilling } from "../../../../lib/billing/run";
 import { sendWeeklySummary } from "../../../../lib/billing/summary";
 import { countOf, recordJob } from "../../../../lib/jobRuns";
@@ -56,6 +59,9 @@ function authorized(req: Request): boolean {
 export async function GET(req: Request): Promise<Response> {
   if (!authorized(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const url = new URL(req.url);
+  // The schedule fires twice each Friday. Only the 3 PM Pacific one works, unless a person is asking by hand.
+  const byHand = url.searchParams.get("dry") === "1" || !!url.searchParams.get("client") || url.searchParams.get("force") === "1";
+  if (!byHand && !isBillingHour(new Date())) return Response.json({ skipped: "Not 3 PM Pacific on a Friday. The other schedule entry does this week's run." });
   try {
     const out = await runWeeklyBilling({ dry: url.searchParams.get("dry") === "1", onlyClientId: url.searchParams.get("client") ?? undefined, now: new Date() });
     console.log("[weekly-billing]", JSON.stringify(out));

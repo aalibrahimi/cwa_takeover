@@ -11,7 +11,7 @@
  * A change that flips one of these assertions changes how clients are charged. Treat a failure as a
  * decision to make, not a test to update.
  */
-import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
 
 process.env.CRON_SECRET = "c".repeat(32);
@@ -116,11 +116,12 @@ beforeEach(() => {
 });
 
 /**
- * Calls the job the way Vercel Cron does.
+ * Calls the job with the cron secret. With no query it is forced, so these tests do not depend on the hour
+ * they are run at; "the hour it runs" below checks the unforced call Vercel Cron makes.
  * @param query Anything after the path ("?dry=1").
  * @param secret The bearer secret; pass a wrong one to check the door.
  */
-const run = async (query = "", secret = process.env.CRON_SECRET!) => {
+const run = async (query = "?force=1", secret = process.env.CRON_SECRET!) => {
   const r = await route.GET(new Request(`http://site/api/cron/weekly-billing${query}`, { headers: { authorization: `Bearer ${secret}` } }));
   return { status: r.status, body: (await r.json()) as { results?: Json[]; error?: string } };
 };
@@ -129,6 +130,44 @@ const writes = () => world.calls.filter((c) => c.method !== "GET" && !c.url.incl
 /** Emails sent to an address. */
 const mailsTo = (address: string) => world.calls.filter((c) => c.url.includes("api.resend.com") && (c.body?.to as string[] | undefined)?.includes(address));
 const to = (part: string, method?: string) => world.calls.filter((c) => c.url.includes(part) && (!method || c.method === method));
+
+describe("the hour it runs", () => {
+  afterEach(() => setSystemTime());
+  /** Calls the job exactly as Vercel Cron does: no query. */
+  const cron = async () => {
+    const r = await route.GET(new Request("http://site/api/cron/weekly-billing", { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } }));
+    return (await r.json()) as { results?: Json[]; skipped?: string };
+  };
+
+  test("3 PM Pacific is 23:00 UTC in winter and 22:00 UTC in summer", async () => {
+    const { nextBillingRun, isBillingHour } = await import("../src/lib/billing/rules");
+    expect(nextBillingRun(new Date("2026-11-30T20:00:00Z")).toISOString()).toBe("2026-12-04T23:00:00.000Z");
+    expect(nextBillingRun(new Date("2026-07-06T20:00:00Z")).toISOString()).toBe("2026-07-10T22:00:00.000Z");
+    // On the Friday itself: before 3 PM it is today's, from 3 PM it is next week's.
+    expect(nextBillingRun(new Date("2026-12-04T22:59:00Z")).toISOString()).toBe("2026-12-04T23:00:00.000Z");
+    expect(nextBillingRun(new Date("2026-12-04T23:00:00Z")).toISOString()).toBe("2026-12-11T23:00:00.000Z");
+    // The week the clocks change, the run is still at 3 PM.
+    expect(nextBillingRun(new Date("2027-03-12T23:30:00Z")).toISOString()).toBe("2027-03-19T22:00:00.000Z");
+    expect(isBillingHour(new Date("2026-12-04T23:20:00Z"))).toBe(true);
+    expect(isBillingHour(new Date("2026-12-04T22:20:00Z"))).toBe(false);
+    expect(isBillingHour(new Date("2026-07-10T22:20:00Z"))).toBe(true);
+    expect(isBillingHour(new Date("2026-07-10T23:20:00Z"))).toBe(false);
+    expect(isBillingHour(new Date("2026-12-03T23:20:00Z"))).toBe(false);
+  });
+
+  test("the schedule entry that is not 3 PM Pacific does nothing at all", async () => {
+    setSystemTime(new Date("2026-12-04T22:10:00Z"));
+    const out = await cron();
+    expect(out.skipped).toBeTruthy();
+    expect(world.calls).toHaveLength(0);
+  });
+
+  test("the one that is 3 PM Pacific bills", async () => {
+    setSystemTime(new Date("2026-12-04T23:10:00Z"));
+    const out = await cron();
+    expect(out.results?.[0]).toMatchObject({ status: "sent", invoiceId: 77 });
+  });
+});
 
 describe("who may start a run", () => {
   test("no secret, or a wrong one, is refused and nothing is read", async () => {

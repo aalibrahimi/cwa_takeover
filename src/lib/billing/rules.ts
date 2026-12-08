@@ -2,9 +2,30 @@
 // src/app/clients/billing.ts in the Takeover desktop app, which uses the same rules to show what the next
 // run will bill. Change one and change the other.
 
-/** The job runs on Fridays at 23:00 UTC: 3 PM Pacific in winter, 4 PM in summer. */
+/**
+ * The job runs on Fridays at 3 PM Pacific, all year. Cron is in UTC and does not follow daylight saving, so
+ * it is started at both 22:00 and 23:00 UTC and only the one that lands on 3 PM Pacific does the work.
+ */
 export const BILLING_WEEKDAY = 5;
-export const BILLING_HOUR_UTC = 23;
+export const BILLING_HOUR_PACIFIC = 15;
+
+/**
+ * A moment as the clock in Los Angeles shows it.
+ * @param at The moment.
+ */
+export function pacificClock(at: Date): { year: number; month: number; day: number; hour: number; weekday: number } {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", hourCycle: "h23", weekday: "short" }).formatToParts(at).map((p) => [p.type, p.value]));
+  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour) % 24, weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday) };
+}
+
+/**
+ * Whether a moment is in the hour the job runs: a Friday, 3 PM to 4 PM Pacific.
+ * @param at The moment.
+ */
+export function isBillingHour(at: Date): boolean {
+  const clock = pacificClock(at);
+  return clock.weekday === BILLING_WEEKDAY && clock.hour === BILLING_HOUR_PACIFIC;
+}
 
 /** What a client needs before it can be billed without anyone looking. */
 export interface Billable {
@@ -39,14 +60,19 @@ export function billingBlockers(client: Billable): string[] {
 /**
  * The next time the job runs.
  * @param now The moment to count from.
- * @returns The coming Friday at 23:00 UTC; today's, if it is Friday and that hour has not passed.
+ * @returns The coming Friday at 3 PM Pacific; today's, if it is Friday and that hour has not come.
  */
 export function nextBillingRun(now: Date): Date {
-  const run = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), BILLING_HOUR_UTC));
-  let ahead = (BILLING_WEEKDAY - run.getUTCDay() + 7) % 7;
-  if (ahead === 0 && now.getTime() >= run.getTime()) ahead = 7;
-  run.setUTCDate(run.getUTCDate() + ahead);
-  return run;
+  const clock = pacificClock(now);
+  let ahead = (BILLING_WEEKDAY - clock.weekday + 7) % 7;
+  if (ahead === 0 && clock.hour >= BILLING_HOUR_PACIFIC) ahead = 7;
+  // That Friday's date, then the UTC moment that is 3 PM there: 22:00 UTC in summer, 23:00 in winter.
+  const day = new Date(Date.UTC(clock.year, clock.month - 1, clock.day + ahead));
+  for (const utcHour of [BILLING_HOUR_PACIFIC + 7, BILLING_HOUR_PACIFIC + 8]) {
+    const run = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), utcHour));
+    if (pacificClock(run).hour === BILLING_HOUR_PACIFIC) return run;
+  }
+  return new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), BILLING_HOUR_PACIFIC + 8));
 }
 
 /** How often a client is billed. The job runs every Friday; this decides which Fridays count for a client. */

@@ -5,6 +5,10 @@
       "schedule": "0 15 * * *"
     },
     {
+      "path": "/api/cron/weekly-billing-summer",
+      "schedule": "0 22 * * 5"
+    },
+    {
       "path": "/api/cron/weekly-billing",
       "schedule": "0 23 * * 5"
     },
