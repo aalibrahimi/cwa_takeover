@@ -1,0 +1,88 @@
+/**
+ * GET /api/cron/social-publish
+ *
+ * Vercel Cron target, once a day (see vercel.json). Publishes to the studio's Instagram page the posts a
+ * founder approved in the Takeover desktop app whose time has come: at most two a run, oldest first. A post
+ * that goes out is marked published with Instagram's id; one that does not is marked failed with the
+ * reason, and is not tried again until someone approves it again. Until the Instagram keys are set, approved
+ * posts are left as they are.
+ *
+ * Nothing is written or chosen here. This job only carries out a yes that was already given.
+ *
+ * Auth: `Authorization: Bearer <CRON_SECRET>`, which Vercel Cron sends.
+ * Query: ?dry=1 lists what would go out and changes nothing.
+ *
+ * Needs in the database: migrations/social_01.sql (in the desktop repo).
+ * Env: CRON_SECRET, SUPABASE_URL, SUPABASE_SERVICE_ROLE, INSTAGRAM_ACCESS_TOKEN, INSTAGRAM_USER_ID.
+ */
+
+import { timingSafeEqual } from "node:crypto";
+import { db } from "../../stripe/shared";
+import { countOf, recordJob } from "../../../../lib/jobRuns";
+import { publishPost } from "../../../../lib/social";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+/** The most posts one run publishes, so a backlog never floods the page. */
+const PER_RUN = 2;
+
+/**
+ * Whether the request carries the cron secret.
+ * @param req The request.
+ */
+function authorized(req: Request): boolean {
+  const expected = process.env.CRON_SECRET;
+  if (!expected) return false;
+  const m = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "");
+  if (!m) return false;
+  const got = m[1].trim();
+  if (got.length !== expected.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(got), Buffer.from(expected));
+  } catch {
+    return false;
+  }
+}
+
+interface Due {
+  id: string;
+  title: string;
+  caption: string;
+  images: string[];
+}
+
+export async function GET(req: Request): Promise<Response> {
+  if (!authorized(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const dry = new URL(req.url).searchParams.get("dry") === "1";
+  let due: Due[];
+  try {
+    due = await db<Due>("GET", `social_posts?select=id,title,caption,images&status=eq.approved&publish_at=lte.${encodeURIComponent(new Date().toISOString())}&order=publish_at.asc&limit=${PER_RUN}`);
+  } catch (e) {
+    // Most likely the table is not there yet.
+    return Response.json({ error: e instanceof Error ? e.message : "The posts could not be read." }, { status: 500 });
+  }
+  if (dry) return Response.json({ dry: true, due: due.map((d) => d.title) });
+  // Without the keys nothing can go out. The posts stay approved, so they go out once the keys are set.
+  if (due.length > 0 && (!process.env.INSTAGRAM_ACCESS_TOKEN || !process.env.INSTAGRAM_USER_ID)) {
+    await recordJob("social-publish", false, "INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_USER_ID are not set on the website");
+    return Response.json({ waiting: "INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_USER_ID are not set on the website. The approved posts are kept.", due: due.map((d) => d.title) });
+  }
+
+  const results: { title: string; status: "published" | "failed"; detail?: string }[] = [];
+  for (const post of due) {
+    const out = await publishPost(post.images ?? [], post.caption);
+    if (out.ok) {
+      await db("PATCH", `social_posts?id=eq.${post.id}`, { status: "published", published_at: new Date().toISOString(), ig_media_id: out.id, error: null, updated_at: new Date().toISOString() });
+      results.push({ title: post.title, status: "published" });
+    } else {
+      await db("PATCH", `social_posts?id=eq.${post.id}`, { status: "failed", error: out.error, updated_at: new Date().toISOString() });
+      results.push({ title: post.title, status: "failed", detail: out.error });
+    }
+  }
+  const failed = results.filter((r) => r.status === "failed").length;
+  const sent = results.length - failed;
+  await recordJob("social-publish", failed === 0, failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published` : "Nothing to publish");
+  return Response.json({ results });
+}
