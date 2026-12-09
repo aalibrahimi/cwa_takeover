@@ -1,7 +1,7 @@
 /**
  * GET /api/cron/social-publish
  *
- * Vercel Cron target, once a day (see vercel.json). Publishes to the studio's Instagram page the posts a
+ * Vercel Cron target, twice a day (see vercel.json): 17:00 UTC here, and 02:00 UTC through ../social-publish-evening. Publishes to the studio's Instagram page the posts a
  * founder approved in the Takeover desktop app whose time has come: at most two a run, oldest first. A post
  * that goes out is marked published with Instagram's id; one that does not is marked failed with the
  * reason, and is not tried again until someone approves it again. Until the Instagram keys are set, approved
@@ -29,11 +29,15 @@ import { db } from "../../stripe/shared";
 import { countOf, recordJob } from "../../../../lib/jobRuns";
 import { publishPost, publishStory } from "../../../../lib/social";
 import { refreshInsights } from "../../../../lib/socialInsights";
-import { isReel, stepReel, type PostRow } from "../../../../lib/socialPublish";
+import { accountOf, clipsLeft, isReel, runReel, type PostRow } from "../../../../lib/socialPublish";
+import { pushToPhones } from "../../../../lib/push";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+/** How long to wait between asks while Instagram takes a reel in. Tests set it to nothing. */
+const REEL_WAIT_MS = Number(process.env.REEL_WAIT_MS ?? 8000);
 
 /** The most posts one run publishes, so a backlog never floods the page. */
 const PER_RUN = 2;
@@ -76,10 +80,13 @@ export async function GET(req: Request): Promise<Response> {
 
   const results: { title: string; status: "published" | "failed" | "processing" | "waiting"; detail?: string; story?: string }[] = [];
   let stories = 0;
+  let clipsOut = 0;
   for (const post of due) {
     // A reel goes out in steps over more than one run, because Instagram takes a video in slowly.
     if (isReel(post)) {
-      results.push({ title: post.title, ...(await stepReel(post)) });
+      const step = await runReel(post, REEL_WAIT_MS);
+      results.push({ title: post.title, status: step.status, detail: "detail" in step ? step.detail : undefined });
+      if (step.status === "published" && accountOf(post) === "clips") clipsOut++;
       continue;
     }
     const out = await publishPost(post.images ?? [], post.caption);
@@ -97,6 +104,10 @@ export async function GET(req: Request): Promise<Response> {
   const failed = results.filter((r) => r.status === "failed").length;
   const sent = results.filter((r) => r.status === "published").length;
   const pending = results.filter((r) => r.status === "processing").length;
+  // When the run that just posted a clip leaves none waiting, say so once: it is time to cut more.
+  if (clipsOut > 0 && (await clipsLeft()) === 0) {
+    await pushToPhones({ title: "The Quick Cut has no clips left", body: "The last approved clip just went out. Cut more, or pick the next campaign.", url: "/app", tag: "clips-empty" });
+  }
   const insights = process.env.INSTAGRAM_ACCESS_TOKEN ? await refreshInsights() : { read: 0, failed: 0 };
   const numbers = insights.read || insights.failed ? `. Numbers read for ${countOf(insights.read, "post")}${insights.failed ? `, not for ${insights.failed}: ${insights.error}` : ""}` : "";
   await recordJob("social-publish", failed === 0, `${failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published${stories ? `, ${countOf(stories, "story")} too` : ""}` : "Nothing to publish"}${pending ? `, ${countOf(pending, "reel")} still being taken in by Instagram` : ""}${numbers}`);
