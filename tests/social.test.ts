@@ -55,7 +55,7 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
   if (url.startsWith("https://db.example/auth/v1/user")) return world.rank === null ? json({}, 401) : json({ id: "22222222-2222-4222-8222-222222222222" });
   if (url.startsWith("https://db.example/rest/v1/employee")) return json([{ username: "ali", role: "x", role_rank: world.rank }]);
   if (method === "GET" && url.startsWith("https://db.example/rest/v1/social_posts") && url.includes("status=eq.published")) return json(world.published);
-  if (method === "GET" && url.startsWith("https://db.example/rest/v1/social_posts") && url.includes("&id=eq.")) return json(world.one ? [world.one] : []);
+  if (method === "GET" && url.startsWith("https://db.example/rest/v1/social_posts") && url.includes("select=*&id=eq.")) return json(world.one ? [world.one] : []);
   if (method === "GET" && url.startsWith("https://db.example/rest/v1/social_posts")) return json(world.due);
   if (url.startsWith("https://db.example/rest/v1/")) return json([{}], 201);
   if (url.includes("api.anthropic.com")) return json({ content: [{ type: "text", text: world.modelText }], stop_reason: "end_turn" });
@@ -305,5 +305,41 @@ describe("the closing question and the story", () => {
     const out = await cron();
     expect(out.body.results?.[0]).toMatchObject({ status: "published", story: "none" });
     expect(toInstagram().some((c) => c.body?.media_type === "STORIES")).toBe(false);
+  });
+});
+
+describe("a reel for the clips page", () => {
+  const REEL = { id: "44444444-4444-4444-8444-444444444444", title: "Cora in ten seconds", caption: "Words.", images: [], status: "approved", format: "reel", account: "clips", video_url: "https://cdn.example/clip.mp4" };
+  const withKeys = () => {
+    process.env.INSTAGRAM_CLIPS_ACCESS_TOKEN = "EAAclips";
+    process.env.INSTAGRAM_CLIPS_USER_ID = "888";
+  };
+
+  test("the first run hands the video to the clips page and keeps the container", async () => {
+    withKeys();
+    world.due = [REEL];
+    world.igStatus = "IN_PROGRESS";
+    const out = await cron();
+    expect(out.body.results?.[0]).toMatchObject({ status: "processing" });
+    expect(toInstagram()[0]).toMatchObject({ url: "https://graph.facebook.com/v25.0/888/media", body: { media_type: "REELS", video_url: "https://cdn.example/clip.mp4", caption: "Words.", share_to_feed: true } });
+    expect(patches()[0].body).toMatchObject({ ig_container_id: "c1" });
+    expect(toInstagram().some((c) => c.url.endsWith("/media_publish"))).toBe(false);
+  });
+  test("a later run publishes it once Instagram has taken it in, without handing it over twice", async () => {
+    withKeys();
+    world.due = [{ ...REEL, ig_container_id: "c1" }];
+    const out = await cron();
+    expect(out.body.results?.[0]).toMatchObject({ status: "published" });
+    expect(toInstagram().filter((c) => c.url.endsWith("/media"))).toHaveLength(0);
+    expect(toInstagram().at(-1)?.url).toBe("https://graph.facebook.com/v25.0/888/media_publish");
+    expect(patches()[0].body).toMatchObject({ status: "published", ig_media_id: "ig_post_1", ig_container_id: null });
+  });
+  test("without the clips page's keys it waits untouched, and the studio's keys are never used for it", async () => {
+    delete process.env.INSTAGRAM_CLIPS_ACCESS_TOKEN;
+    world.due = [REEL];
+    const out = await cron();
+    expect(out.body.results?.[0]).toMatchObject({ status: "waiting" });
+    expect(toInstagram()).toHaveLength(0);
+    expect(patches()).toHaveLength(0);
   });
 });

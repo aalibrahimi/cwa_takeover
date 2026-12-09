@@ -8,6 +8,7 @@
  */
 import { db } from "../app/api/stripe/shared";
 import { readInsights } from "./social";
+import { accountOf, type PostRow } from "./socialPublish";
 
 /** How far back a post's numbers are still refreshed. Older posts keep what was last read. */
 const DAYS = 60;
@@ -31,9 +32,9 @@ export interface InsightsRun {
  */
 export async function refreshInsights(now = new Date()): Promise<InsightsRun> {
   const since = new Date(now.getTime() - DAYS * 86_400_000).toISOString();
-  let posts: { id: string; ig_media_id: string }[];
+  let posts: (PostRow & { ig_media_id: string })[];
   try {
-    posts = await db("GET", `social_posts?select=id,ig_media_id&status=eq.published&ig_media_id=not.is.null&published_at=gte.${encodeURIComponent(since)}&order=published_at.desc&limit=${LIMIT}`);
+    posts = await db("GET", `social_posts?select=*&status=eq.published&ig_media_id=not.is.null&published_at=gte.${encodeURIComponent(since)}&order=published_at.desc&limit=${LIMIT}`);
   } catch (e) {
     return { read: 0, failed: 0, error: e instanceof Error ? e.message : "The published posts could not be read." };
   }
@@ -42,7 +43,7 @@ export async function refreshInsights(now = new Date()): Promise<InsightsRun> {
   for (let i = 0; i < posts.length; i += 5) {
     await Promise.all(
       posts.slice(i, i + 5).map(async (post) => {
-        const got = await readInsights(post.ig_media_id);
+        const got = await readInsights(post.ig_media_id, accountOf(post));
         const at = now.toISOString();
         try {
           if (got.ok) {

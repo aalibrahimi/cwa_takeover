@@ -9,6 +9,9 @@
  *
  * Nothing is written or chosen here. This job only carries out a yes that was already given.
  *
+ * A reel (a clip for the clips page) goes out in steps over more than one run: the video is handed to
+ * Instagram, and published on a later run once Instagram has taken it in.
+ *
  * A post that goes out is also put on the page's story, when the app made a story picture for it.
  *
  * After publishing it reads back how the posts of the last two months have done (reach, saves, shares and
@@ -26,6 +29,7 @@ import { db } from "../../stripe/shared";
 import { countOf, recordJob } from "../../../../lib/jobRuns";
 import { publishPost, publishStory } from "../../../../lib/social";
 import { refreshInsights } from "../../../../lib/socialInsights";
+import { isReel, stepReel, type PostRow } from "../../../../lib/socialPublish";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,33 +56,32 @@ function authorized(req: Request): boolean {
   }
 }
 
-interface Due {
-  id: string;
-  title: string;
-  caption: string;
-  images: string[];
-}
 
 export async function GET(req: Request): Promise<Response> {
   if (!authorized(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const dry = new URL(req.url).searchParams.get("dry") === "1";
-  let due: Due[];
+  let due: PostRow[];
   try {
-    due = await db<Due>("GET", `social_posts?select=id,title,caption,images&status=eq.approved&publish_at=lte.${encodeURIComponent(new Date().toISOString())}&order=publish_at.asc&limit=${PER_RUN}`);
+    due = await db<PostRow>("GET", `social_posts?select=*&status=eq.approved&publish_at=lte.${encodeURIComponent(new Date().toISOString())}&order=publish_at.asc&limit=${PER_RUN}`);
   } catch (e) {
     // Most likely the table is not there yet.
     return Response.json({ error: e instanceof Error ? e.message : "The posts could not be read." }, { status: 500 });
   }
   if (dry) return Response.json({ dry: true, due: due.map((d) => d.title) });
   // Without the keys nothing can go out. The posts stay approved, so they go out once the keys are set.
-  if (due.length > 0 && (!process.env.INSTAGRAM_ACCESS_TOKEN || !process.env.INSTAGRAM_USER_ID)) {
+  if (due.some((d) => !isReel(d)) && (!process.env.INSTAGRAM_ACCESS_TOKEN || !process.env.INSTAGRAM_USER_ID)) {
     await recordJob("social-publish", false, "INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_USER_ID are not set on the website");
     return Response.json({ waiting: "INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_USER_ID are not set on the website. The approved posts are kept.", due: due.map((d) => d.title) });
   }
 
-  const results: { title: string; status: "published" | "failed"; detail?: string; story?: string }[] = [];
+  const results: { title: string; status: "published" | "failed" | "processing" | "waiting"; detail?: string; story?: string }[] = [];
   let stories = 0;
   for (const post of due) {
+    // A reel goes out in steps over more than one run, because Instagram takes a video in slowly.
+    if (isReel(post)) {
+      results.push({ title: post.title, ...(await stepReel(post)) });
+      continue;
+    }
     const out = await publishPost(post.images ?? [], post.caption);
     if (out.ok) {
       await db("PATCH", `social_posts?id=eq.${post.id}`, { status: "published", published_at: new Date().toISOString(), ig_media_id: out.id, error: null, updated_at: new Date().toISOString() });
@@ -92,9 +95,10 @@ export async function GET(req: Request): Promise<Response> {
     }
   }
   const failed = results.filter((r) => r.status === "failed").length;
-  const sent = results.length - failed;
+  const sent = results.filter((r) => r.status === "published").length;
+  const pending = results.filter((r) => r.status === "processing").length;
   const insights = process.env.INSTAGRAM_ACCESS_TOKEN ? await refreshInsights() : { read: 0, failed: 0 };
   const numbers = insights.read || insights.failed ? `. Numbers read for ${countOf(insights.read, "post")}${insights.failed ? `, not for ${insights.failed}: ${insights.error}` : ""}` : "";
-  await recordJob("social-publish", failed === 0, `${failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published${stories ? `, ${countOf(stories, "story")} too` : ""}` : "Nothing to publish"}${numbers}`);
+  await recordJob("social-publish", failed === 0, `${failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published${stories ? `, ${countOf(stories, "story")} too` : ""}` : "Nothing to publish"}${pending ? `, ${countOf(pending, "reel")} still being taken in by Instagram` : ""}${numbers}`);
   return Response.json({ results, insights });
 }

@@ -238,6 +238,54 @@ export async function publishPost(images: string[], caption: string, waitMs = 50
   return { ok: true, id: String(done.json.id) };
 }
 
+/** Which Instagram page a post belongs to: the studio's page, or the clips page. Each has its own keys. */
+export type Account = "atlas" | "clips";
+
+/**
+ * The Instagram keys for a page.
+ * @param account The page.
+ * @returns Its access token and user id as set on the website (either may be missing), and the names of the two settings, for messages.
+ */
+export function keysFor(account: Account): { token?: string; user?: string; names: string } {
+  return account === "clips"
+    ? { token: process.env.INSTAGRAM_CLIPS_ACCESS_TOKEN, user: process.env.INSTAGRAM_CLIPS_USER_ID, names: "INSTAGRAM_CLIPS_ACCESS_TOKEN and INSTAGRAM_CLIPS_USER_ID" }
+    : { token: process.env.INSTAGRAM_ACCESS_TOKEN, user: process.env.INSTAGRAM_USER_ID, names: "INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_USER_ID" };
+}
+
+/**
+ * Moves one video toward being a published reel. Instagram takes a video in slowly, often longer than one
+ * request may run, so this is done in steps: the first call hands the video over and gets a container, and
+ * later calls ask whether it is ready and publish it when it is.
+ * @param videoUrl The video's public https address. An MP4.
+ * @param caption The words under the reel.
+ * @param container The container from an earlier call, or null on the first.
+ * @param account Which page it goes on.
+ * @returns published with Instagram's id; processing with the container to pass next time; waiting when the page's keys are not set; or failed with the reason.
+ */
+export async function publishReel(
+  videoUrl: string,
+  caption: string,
+  container: string | null,
+  account: Account,
+): Promise<{ state: "published"; id: string } | { state: "processing"; container: string } | { state: "waiting"; error: string } | { state: "failed"; error: string }> {
+  const { token, user, names } = keysFor(account);
+  if (!token || !user) return { state: "waiting", error: `${names} are not set on the website.` };
+  let id = container;
+  if (!id) {
+    if (!/^https:\/\//.test(videoUrl)) return { state: "failed", error: "The video needs a public https address." };
+    const made = await ig("POST", `/${user}/media`, token, { media_type: "REELS", video_url: videoUrl, caption, share_to_feed: true });
+    if (!made.ok || !made.json.id) return { state: "failed", error: reason(made.json) };
+    id = String(made.json.id);
+  }
+  const status = await ig("GET", `/${id}?fields=status_code`, token);
+  const code = String(status.json.status_code ?? "");
+  if (code === "ERROR" || code === "EXPIRED") return { state: "failed", error: `Instagram could not take the video in (${code.toLowerCase()}).` };
+  if (code !== "FINISHED" && code !== "PUBLISHED") return { state: "processing", container: id };
+  const done = await ig("POST", `/${user}/media_publish`, token, { creation_id: id });
+  if (!done.ok || !done.json.id) return { state: "failed", error: reason(done.json) };
+  return { state: "published", id: String(done.json.id) };
+}
+
 /** What Instagram reports about one published post. A number is absent when Instagram did not give it. */
 export interface PostInsights {
   /** Accounts that saw it. */
@@ -279,11 +327,12 @@ export function parseInsights(json: Record<string, unknown>): PostInsights {
 /**
  * Asks Instagram how one published post has done.
  * @param mediaId Instagram's id for the post.
+ * @param account Which page the post is on, which decides whose keys are used.
  * @returns The numbers; or why Instagram would not give them.
  */
-export async function readInsights(mediaId: string): Promise<{ ok: true; insights: PostInsights } | { ok: false; error: string }> {
-  const token = process.env.INSTAGRAM_ACCESS_TOKEN;
-  if (!token) return { ok: false, error: "INSTAGRAM_ACCESS_TOKEN is not set on the website." };
+export async function readInsights(mediaId: string, account: Account = "atlas"): Promise<{ ok: true; insights: PostInsights } | { ok: false; error: string }> {
+  const { token, names } = keysFor(account);
+  if (!token) return { ok: false, error: `${names} are not set on the website.` };
   let got = await ig("GET", `/${mediaId}/insights?metric=${METRICS.join(",")}`, token);
   if (!got.ok) {
     const first = reason(got.json);

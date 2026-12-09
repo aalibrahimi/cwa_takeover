@@ -15,6 +15,7 @@
  * approved in the app, which is the yes; this only moves the time up. Same two checks as above.
  *   Body: { id }
  *   200 { status: "ok", story: "published" | "none" | "failed", storyError? }
+ *   200 { status: "processing" } for a reel Instagram is still taking in: call again in a few seconds
  *   502 { error } with Instagram's reason, and the post is marked failed
  * The post is also put on the page's story when the app made a story picture for it.
  *
@@ -35,6 +36,7 @@ import { FOUNDER_RANK, userFromToken } from "../../../../lib/appAuth";
 import { db } from "../../stripe/shared";
 import { draftWeek, publishPost, publishStory } from "../../../../lib/social";
 import { refreshInsights } from "../../../../lib/socialInsights";
+import { isReel, stepReel, type PostRow } from "../../../../lib/socialPublish";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -72,9 +74,16 @@ app.post("/publish", async (c) => {
     return c.json({ error: "Body is not valid JSON." }, 400);
   }
   if (!/^[0-9a-f-]{36}$/i.test(id)) return c.json({ error: "Which post?" }, 400);
-  const [post] = await db<{ id: string; caption: string; images: string[]; status: string }>("GET", `social_posts?select=id,caption,images,status&id=eq.${id}`);
+  const [post] = await db<PostRow>("GET", `social_posts?select=*&id=eq.${id}`);
   if (!post) return c.json({ error: "That post is not there any more." }, 404);
   if (post.status !== "approved") return c.json({ error: "Only an approved post can be published. Approve it first." }, 409);
+  // A reel takes Instagram a while. The app calls this again every few seconds until it says published.
+  if (isReel(post)) {
+    const step = await stepReel(post);
+    if (step.status === "failed") return c.json({ error: step.detail }, 502);
+    if (step.status === "waiting") return c.json({ error: step.detail }, 503);
+    return c.json({ status: step.status === "published" ? "ok" : "processing", story: "none" });
+  }
   const out = await publishPost(post.images ?? [], post.caption);
   const now = new Date().toISOString();
   if (!out.ok) {
