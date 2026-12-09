@@ -12,6 +12,7 @@ import { createHash, createHmac } from "node:crypto";
 
 process.env.EMAIL_HMAC_SECRET = "x".repeat(40);
 process.env.CRON_SECRET = "c".repeat(32);
+process.env.REEL_WAIT_MS = "0";
 process.env.SUPABASE_URL = "https://db.example";
 process.env.SUPABASE_SERVICE_ROLE = "service";
 process.env.ANTHROPIC_API_KEY = "sk-ant-fake";
@@ -101,11 +102,11 @@ const GOOD = {
  * @param body The JSON body.
  * @param token The sign-in token, or null to send none.
  */
-const asFounder = async (body: unknown, token: string | null = "t") => {
+const asFounder = async (body: unknown, token: string | null = "t", path = "draft") => {
   const raw = JSON.stringify(body);
   const timestamp = new Date().toISOString();
   const sig = createHmac("sha256", process.env.EMAIL_HMAC_SECRET!).update(`${timestamp}:${createHash("sha256").update(raw).digest("hex")}`).digest("hex");
-  const r = await draftRoute.POST(new Request("http://site/api/social/draft", { method: "POST", headers: { authorization: `Bearer ${sig}`, timestamp, "content-type": "application/json", ...(token ? { "x-user-token": token } : {}) }, body: raw }));
+  const r = await draftRoute.POST(new Request(`http://site/api/social/${path}`, { method: "POST", headers: { authorization: `Bearer ${sig}`, timestamp, "content-type": "application/json", ...(token ? { "x-user-token": token } : {}) }, body: raw }));
   return { status: r.status, body: (await r.json().catch(() => ({}))) as Json };
 };
 /**
@@ -158,7 +159,124 @@ describe("POST /api/social/draft", () => {
     const out = await asFounder({ count: 2, avoid: ["Old post"] });
     expect(out.status).toBe(200);
     expect((out.body.posts as Json[]).map((p) => p.title)).toEqual(["They pick in five minutes"]);
-    expect(world.calls.some((c) => c.url.includes("/rest/v1/social_posts"))).toBe(false);
+    expect(world.calls.some((c) => c.method !== "GET" && c.url.includes("/rest/v1/social_posts"))).toBe(false);
+  });
+  test("each post is dealt a look in turn, carrying on from how many were written before", async () => {
+    world.modelText = JSON.stringify({ posts: [GOOD, { ...GOOD, title: "Bad one", caption: "70% of sites are slow." }, { ...GOOD, title: "Third" }] });
+    const out = await asFounder({ count: 3, avoid: ["One", "Two", "Three", "Four"] });
+    // Four written before: the turn starts at the second look. The post that failed still used up its place.
+    expect((out.body.posts as { slides: Json[] }[]).map((p) => p.slides[0].look)).toEqual(["ink", "paper"]);
+    const asked = JSON.stringify(world.calls.find((c) => c.url.includes("anthropic"))?.body);
+    expect(asked).toContain('\\"format\\":\\"problem\\"');
+    expect(asked).toContain('\\"format\\":\\"myth\\"');
+  });
+  test("the writer is shown the opening lines readers kept most, and only the studio's", async () => {
+    world.modelText = JSON.stringify({ posts: [GOOD] });
+    world.published = [
+      { id: "a", title: "A", slides: [{ kind: "hook", headline: "Nobody saved this one." }], insights: { reach: 900, saved: 0, shares: 0 } },
+      { id: "b", title: "B", slides: [{ kind: "hook", headline: "Your phone number is hiding." }], insights: { saved: 4, shares: 2 } },
+      { id: "c", title: "C", account: "clips", slides: [], insights: { saved: 50, shares: 50 } },
+    ];
+    await asFounder({ count: 1 });
+    const asked = JSON.stringify(world.calls.find((c) => c.url.includes("anthropic"))?.body);
+    expect(asked).toContain("Your phone number is hiding.");
+    expect(asked).not.toContain("Nobody saved this one.");
+  });
+});
+
+describe("the other kinds of slide", () => {
+  const MYTH = { ...GOOD, slides: [GOOD.slides[0], { kind: "versus", headline: "Two views of one page", pair: "myth", left: "People read the whole page.", right: { label: "Made up", text: "They look at the top and leave." } }, { kind: "steps", headline: "Check it on your phone", steps: [{ title: "Open your site", body: "Use your phone, not your computer." }, { title: "Do not scroll", body: "Look only at what shows first." }, { title: "", body: "No title, so it is left out." }] }, { kind: "say", text: "If they cannot find it, it is not there." }, GOOD.slides[3]] };
+  test("the labels on a versus slide are written here, and a step without a title is left out", () => {
+    const post = lib.checkPost(MYTH);
+    expect(post?.slides[1]).toEqual({ kind: "versus", headline: "Two views of one page", pair: "myth", left: { label: "What owners think", text: "People read the whole page." }, right: { label: "What customers do", text: "They look at the top and leave." } });
+    expect(post?.slides[2].kind === "steps" && post.slides[2].steps.length).toBe(2);
+    expect(lib.checkPost({ ...MYTH, slides: [GOOD.slides[0], { kind: "versus", headline: "x", pair: "rivals", left: "a", right: "b" }, GOOD.slides[2], GOOD.slides[3]] })).toBeNull();
+  });
+  test("a figure or a promise in the new kinds refuses the post", () => {
+    expect(lib.checkPost({ ...GOOD, slides: [GOOD.slides[0], { kind: "say", text: "90% of owners miss this." }, GOOD.slides[2], GOOD.slides[3]] })).toBeNull();
+    expect(lib.checkPost({ ...GOOD, slides: [GOOD.slides[0], { kind: "say", text: "This will double your calls." }, GOOD.slides[2], GOOD.slides[3]] })).toBeNull();
+    expect(lib.checkPost({ ...GOOD, caption: "I guarantee more calls. Message me." })).toBeNull();
+  });
+  test("checking a post twice gives the same post, question and figure included", () => {
+    const once = lib.checkPost({ ...MYTH, slides: [MYTH.slides[0], GOOD.slides[1], ...MYTH.slides.slice(1, 3), GOOD.slides[3]], question: "What do people see first on yours?" });
+    expect(once?.caption.endsWith("\n\nWhat do people see first on yours?")).toBe(true);
+    expect(lib.checkPost(once)).toEqual(once);
+    expect(lib.checkPost(lib.forModel(once!))).toEqual(once);
+  });
+});
+
+describe("the phone slide", () => {
+  const PHONE = { kind: "phone", headline: "This is what they see.", good: false, screen: { brand: "Hill Roofing", line: "Welcome to our website", number: false, button: "", picture: "roof" }, notes: [{ text: "no phone number", at: "top" }, { text: "says nothing", at: "line" }, { text: "also the top", at: "top" }, { text: "pointing nowhere", at: "footer" }] };
+  const withPhone = (phone: Json, more: Json[] = []) => ({ ...GOOD, slides: [GOOD.slides[0], phone, ...more, GOOD.slides[2], GOOD.slides[3]] });
+  test("keeps one note for each place, and a picture it does not have becomes the roof", () => {
+    const post = lib.checkPost(withPhone({ ...PHONE, screen: { ...PHONE.screen, picture: "spaceship" } }));
+    const phone = post?.slides[1];
+    expect(phone?.kind === "phone" && phone.notes).toEqual([{ text: "no phone number", at: "top" }, { text: "says nothing", at: "line" }]);
+    expect(phone?.kind === "phone" && phone.screen).toEqual({ brand: "Hill Roofing", line: "Welcome to our website", number: false, picture: "roof" });
+  });
+  test("the fixed version always shows the number and a button", () => {
+    const phone = lib.checkPost(withPhone({ ...PHONE, good: true }))?.slides[1];
+    expect(phone?.kind === "phone" && phone.screen).toEqual({ brand: "Hill Roofing", line: "Welcome to our website", number: true, button: "Call now", picture: "roof" });
+  });
+  test("a second phone is left out, and a figure or a promise on the phone refuses the post", () => {
+    expect(lib.checkPost(withPhone(PHONE, [{ ...PHONE, good: true }]))?.slides.filter((s) => s.kind === "phone").length).toBe(1);
+    expect(lib.checkPost(withPhone({ ...PHONE, screen: { ...PHONE.screen, line: "Rated 100% by customers" } }))).toBeNull();
+    expect(lib.checkPost(withPhone({ ...PHONE, notes: [{ text: "#1 roofer", at: "top" }, { text: "says nothing", at: "line" }] }))).toBeNull();
+  });
+  test("checking it twice gives the same post, and up to nine slides pass", () => {
+    const once = lib.checkPost(withPhone(PHONE, [GOOD.slides[1], GOOD.slides[2], { kind: "say", text: "Nobody scrolls to find a number." }, GOOD.slides[2]]));
+    expect(once?.slides.length).toBe(8);
+    expect(lib.checkPost(once)).toEqual(once);
+    expect(lib.checkPost(lib.forModel(once!))).toEqual(once);
+    expect(lib.checkPost({ ...GOOD, slides: [GOOD.slides[0], ...Array(9).fill(GOOD.slides[2]), GOOD.slides[3]] })).toBeNull();
+  });
+  test("every other post in a batch is planned with a phone", async () => {
+    world.modelText = JSON.stringify({ posts: [GOOD] });
+    await asFounder({ count: 2 });
+    const asked = JSON.stringify(world.calls.find((c) => c.url.includes("anthropic"))?.body);
+    expect(asked).toContain('\\"phone\\":true');
+    expect(asked).toContain('\\"phone\\":false');
+  });
+});
+
+describe("POST /api/social/review, the second reading", () => {
+  const first = () => [lib.dress(lib.checkPost({ ...GOOD, question: "What shows first on yours?" })!, "stone"), lib.dress(lib.checkPost({ ...GOOD, title: "Second" })!, "ink"), lib.dress(lib.checkPost({ ...GOOD, title: "Third" })!, "paper"), lib.dress(lib.checkPost({ ...GOOD, title: "Fourth" })!, "ink")];
+  test("is for a signed-in founder only, and the model is not asked for anyone else", async () => {
+    expect((await asFounder({ posts: first() }, null, "review")).status).toBe(401);
+    world.rank = 50;
+    expect((await asFounder({ posts: first() }, "t", "review")).status).toBe(403);
+    expect(world.calls.some((c) => c.url.includes("anthropic"))).toBe(false);
+  });
+  test("a rewrite replaces the post and keeps its look, a drop removes it, and the rest stay as written", async () => {
+    world.modelText = JSON.stringify({
+      reviews: [
+        { index: 0, verdict: "better", why: "The hook named a feature, not a loss.", post: { ...GOOD, title: "They call the first one", slides: [{ kind: "hook", headline: "The call went to the roofer above you." }, ...GOOD.slides.slice(1)], question: "What shows first on yours?" } },
+        { index: 1, verdict: "drop", why: "It points at a real business." },
+        { index: 2, verdict: "keep", why: "" },
+      ],
+    });
+    const out = await asFounder({ posts: first() }, "t", "review");
+    expect(out.status).toBe(200);
+    const posts = out.body.posts as { title: string; caption: string; slides: Json[] }[];
+    expect(posts.map((p) => p.title)).toEqual(["They call the first one", "Third", "Fourth"]);
+    expect(posts[0].slides[0]).toEqual({ kind: "hook", headline: "The call went to the roofer above you.", look: "stone" });
+    expect(posts[0].slides[1].stat).toBe("28%");
+    expect(posts[0].caption.endsWith("\n\nWhat shows first on yours?")).toBe(true);
+    // The fourth was not mentioned at all: it stays.
+    expect((out.body.review as Json[]).map((r) => r.verdict)).toEqual(["improved", "dropped", "kept", "kept"]);
+    expect(world.calls.some((c) => c.method !== "GET" && c.url.includes("/rest/v1/social_posts"))).toBe(false);
+  });
+  test("a rewrite that breaks a rule is thrown away and the first version stands", async () => {
+    world.modelText = JSON.stringify({ reviews: [{ index: 0, verdict: "better", why: "Stronger hook.", post: { ...GOOD, slides: [{ kind: "hook", headline: "9 out of 10 owners lose this call." }, ...GOOD.slides.slice(1)] } }] });
+    const out = await asFounder({ posts: first().slice(0, 1) }, "t", "review");
+    expect((out.body.posts as { slides: Json[] }[])[0].slides[0].headline).toBe("Your next customer decides fast.");
+    expect((out.body.review as Json[])[0]).toEqual({ title: "They pick in five minutes", verdict: "kept", why: "The rewrite broke a rule, so the first version stands." });
+  });
+  test("a post sent in that breaks a rule is dropped before the model sees it", async () => {
+    world.modelText = JSON.stringify({ reviews: [] });
+    const out = await asFounder({ posts: [{ title: "Sneaked in", slides: first()[0].slides, caption: "Get 300% more calls." }, first()[2]] }, "t", "review");
+    expect((out.body.posts as Json[]).map((p) => p.title)).toEqual(["Third"]);
+    expect(JSON.stringify(world.calls.find((c) => c.url.includes("anthropic"))?.body)).not.toContain("300%");
   });
 });
 
@@ -315,7 +433,7 @@ describe("a reel for the clips page", () => {
     process.env.INSTAGRAM_CLIPS_USER_ID = "888";
   };
 
-  test("the first run hands the video to the clips page and keeps the container", async () => {
+  test("a run hands the video to the clips page, keeps the container, and asks a few times before leaving it", async () => {
     withKeys();
     world.due = [REEL];
     world.igStatus = "IN_PROGRESS";
@@ -323,6 +441,8 @@ describe("a reel for the clips page", () => {
     expect(out.body.results?.[0]).toMatchObject({ status: "processing" });
     expect(toInstagram()[0]).toMatchObject({ url: "https://graph.facebook.com/v25.0/888/media", body: { media_type: "REELS", video_url: "https://cdn.example/clip.mp4", caption: "Words.", share_to_feed: true } });
     expect(patches()[0].body).toMatchObject({ ig_container_id: "c1" });
+    expect(toInstagram().filter((c) => c.url.endsWith("/media"))).toHaveLength(1);
+    expect(toInstagram().filter((c) => c.url.includes("status_code"))).toHaveLength(5);
     expect(toInstagram().some((c) => c.url.endsWith("/media_publish"))).toBe(false);
   });
   test("a later run publishes it once Instagram has taken it in, without handing it over twice", async () => {
@@ -341,5 +461,21 @@ describe("a reel for the clips page", () => {
     expect(out.body.results?.[0]).toMatchObject({ status: "waiting" });
     expect(toInstagram()).toHaveLength(0);
     expect(patches()).toHaveLength(0);
+  });
+});
+
+describe("the clips queue running dry", () => {
+  const REEL = { id: "55555555-5555-4555-8555-555555555555", title: "Last one", caption: "Words.", images: [], status: "approved", format: "reel", account: "clips", video_url: "https://cdn.example/clip.mp4" };
+  test("the run that posts the last clip is the one that looks for more waiting", async () => {
+    process.env.INSTAGRAM_CLIPS_ACCESS_TOKEN = "EAAclips";
+    process.env.INSTAGRAM_CLIPS_USER_ID = "888";
+    world.due = [REEL];
+    const out = await cron();
+    expect(out.body.results?.[0]).toMatchObject({ status: "published" });
+    expect(world.calls.some((c) => c.url.includes("account=eq.clips&status=eq.approved"))).toBe(true);
+  });
+  test("a run that posts no clip does not look", async () => {
+    await cron();
+    expect(world.calls.some((c) => c.url.includes("account=eq.clips&status=eq.approved"))).toBe(false);
   });
 });

@@ -63,3 +63,23 @@ export async function refreshInsights(now = new Date()): Promise<InsightsRun> {
   }
   return run;
 }
+
+/**
+ * The opening lines of the studio's posts that readers kept most: saved or sent to someone. The writer is
+ * shown them, so each batch learns from the last. A post nobody saved or shared is not among them.
+ * @param most How many to give back at most.
+ * @returns The opening lines, best first. Empty when there are no numbers yet, or they could not be read.
+ */
+export async function bestHooks(most = 5): Promise<string[]> {
+  try {
+    const posts = await db<PostRow & { slides?: { headline?: unknown }[]; insights?: { saved?: number; shares?: number } | null }>("GET", "social_posts?select=*&status=eq.published&insights=not.is.null&order=published_at.desc&limit=40");
+    const kept = (p: (typeof posts)[number]) => (p.insights?.saved ?? 0) + (p.insights?.shares ?? 0);
+    return posts
+      .filter((p) => accountOf(p) === "atlas" && kept(p) > 0 && typeof p.slides?.[0]?.headline === "string")
+      .sort((a, b) => kept(b) - kept(a))
+      .slice(0, most)
+      .map((p) => String(p.slides?.[0]?.headline));
+  } catch {
+    return [];
+  }
+}

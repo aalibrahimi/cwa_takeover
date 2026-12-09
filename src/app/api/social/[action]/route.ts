@@ -1,10 +1,19 @@
 /**
  * POST /api/social/draft
  *
- * Writes a batch of posts for the studio's Instagram page and hands them back. Saves nothing and publishes
- * nothing: the desktop app shows the batch to a founder, who says yes or no to each post.
+ * Writes a batch of posts for the studio's Instagram page and hands them back: the first reading. Saves
+ * nothing and publishes nothing. The writer is shown the opening lines of the posts readers kept most.
  *   Body: { count?: number, avoid?: string[] }   avoid = titles already written
  *   200 { status: "ok", posts: [{ title, slides, caption }] }
+ *
+ * POST /api/social/review
+ *
+ * The second reading of a batch, which the app asks for before it queues the posts by itself: each post is
+ * checked again, one that should not go out is dropped, and a weak one is rewritten. Saves nothing. It is
+ * a request of its own because two readings do not fit in the time one request may run.
+ *   Body: { posts: [{ title, slides, caption }] }   at most 7
+ *   200 { status: "ok", posts: [...], review: [{ title, verdict: "kept" | "improved" | "dropped", why }] }
+ *   502 { error } when the reading could not be done. The app still has the first drafts.
  *
  * It costs money, so it needs both the desktop app's signed request (../../email/signedRequest.ts) and, in
  * `x-user-token`, the Supabase token of a signed-in CEO or COO.
@@ -34,8 +43,8 @@ import { cors } from "hono/cors";
 import { readSignedBody } from "../../email/signedRequest";
 import { FOUNDER_RANK, userFromToken } from "../../../../lib/appAuth";
 import { db } from "../../stripe/shared";
-import { draftWeek, publishPost, publishStory } from "../../../../lib/social";
-import { refreshInsights } from "../../../../lib/socialInsights";
+import { draftWeek, publishPost, publishStory, reviewPosts } from "../../../../lib/social";
+import { bestHooks, refreshInsights } from "../../../../lib/socialInsights";
 import { isReel, stepReel, type PostRow } from "../../../../lib/socialPublish";
 
 export const runtime = "nodejs";
@@ -57,9 +66,27 @@ app.post("/draft", async (c) => {
     return c.json({ error: "Body is not valid JSON." }, 400);
   }
   const avoid = Array.isArray(body.avoid) ? body.avoid.filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 80)) : [];
-  const out = await draftWeek(Number(body.count) || 7, avoid);
+  const out = await draftWeek(Number(body.count) || 7, avoid, await bestHooks());
   if (!out.ok) return c.json({ error: out.error }, 502);
   return c.json({ status: "ok", posts: out.posts });
+});
+
+app.post("/review", async (c) => {
+  const raw = await readSignedBody(c);
+  const user = await userFromToken(c.req.header("x-user-token")?.trim());
+  if (!user) return c.json({ error: "Sign in to the app again, then retry." }, 401);
+  if (user.rank < FOUNDER_RANK) return c.json({ error: "Only the CEO or COO can do this." }, 403);
+  let given: unknown[];
+  try {
+    const posts = (JSON.parse(raw) as { posts?: unknown }).posts;
+    given = Array.isArray(posts) ? posts : [];
+  } catch {
+    return c.json({ error: "Body is not valid JSON." }, 400);
+  }
+  if (given.length === 0) return c.json({ error: "Which posts?" }, 400);
+  const out = await reviewPosts(given);
+  if (!out.ok) return c.json({ error: out.error }, 502);
+  return c.json({ status: "ok", posts: out.posts, review: out.review });
 });
 
 app.post("/publish", async (c) => {
