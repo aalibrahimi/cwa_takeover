@@ -43,7 +43,7 @@ import { cors } from "hono/cors";
 import { readSignedBody } from "../../email/signedRequest";
 import { FOUNDER_RANK, userFromToken } from "../../../../lib/appAuth";
 import { db } from "../../stripe/shared";
-import { draftWeek, publishPost, publishStory, reviewPosts } from "../../../../lib/social";
+import { diagnoseKeys, draftWeek, publishPost, publishStory, reviewPosts } from "../../../../lib/social";
 import { bestHooks, refreshInsights } from "../../../../lib/socialInsights";
 import { isReel, stepReel, type PostRow } from "../../../../lib/socialPublish";
 
@@ -128,7 +128,10 @@ app.post("/insights", async (c) => {
   if (!user) return c.json({ error: "Sign in to the app again, then retry." }, 401);
   if (user.rank < FOUNDER_RANK) return c.json({ error: "Only the CEO or COO can do this." }, 403);
   if (!process.env.INSTAGRAM_ACCESS_TOKEN) return c.json({ error: "INSTAGRAM_ACCESS_TOKEN is not set on the website." }, 503);
-  return c.json({ status: "ok", ...(await refreshInsights()) });
+  const run = await refreshInsights();
+  // When nothing could be read, say whether each page's token can even see its own account.
+  if (run.failed && !run.read) run.error = `${run.error ?? ""} ${await diagnoseKeys()}`.trim();
+  return c.json({ status: "ok", ...run });
 });
 
 export const POST = handle(app);

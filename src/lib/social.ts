@@ -575,6 +575,32 @@ export async function readInsights(mediaId: string, account: Account = "atlas"):
   return { ok: true, insights: parseInsights(got.json) };
 }
 
+/**
+ * Says, for each page, whether its access token can see its own Instagram account, for when Instagram
+ * refuses the numbers and the reason it gives does not say why. The usual causes are a token made for the
+ * other page, the two tokens saved under each other's names, or a token that was not given the account.
+ * No token is ever part of the answer.
+ * @returns One sentence a page, for the pages whose keys are set.
+ */
+export async function diagnoseKeys(): Promise<string> {
+  const said: string[] = [];
+  for (const account of ["atlas", "clips"] as const) {
+    const { token, user, names } = keysFor(account);
+    if (!token || !user) continue;
+    const label = account === "atlas" ? "The studio's token" : "The clips page's token";
+    const own = await ig("GET", `/${user}?fields=username`, token);
+    if (own.ok && own.json.username) {
+      said.push(`${label} sees @${String(own.json.username)}, as it should.`);
+      continue;
+    }
+    // It cannot see its own page. See whether it was made for the other one.
+    const other = keysFor(account === "atlas" ? "clips" : "atlas").user;
+    const theirs = other ? await ig("GET", `/${other}?fields=username`, token) : null;
+    said.push(theirs?.ok && theirs.json.username ? `${label} cannot see its own account but does see @${String(theirs.json.username)}: it was made for the other page, or the two tokens are saved under each other's names (${names}).` : `${label} cannot see its own account or the other page's (${reason(own.json)}). Make it again and choose that Instagram account when Meta asks which to give access to.`);
+  }
+  return said.join(" ");
+}
+
 /** The public bucket the desktop app keeps slide and story pictures in. */
 const BUCKET = "chat-images";
 

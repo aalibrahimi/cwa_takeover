@@ -64,6 +64,7 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
     if (world.igFailAt && url.includes(world.igFailAt)) return json({ error: { message: "The image could not be fetched." } }, 400);
     if (url.includes("/insights")) return world.insights ? json(world.insights) : json({ error: { message: "This token cannot read insights." } }, 400);
     if (url.includes("status_code")) return json({ status_code: world.igStatus });
+    if (url.includes("fields=username")) return json({ username: "page" });
     if (url.endsWith("/media_publish")) return json({ id: "ig_post_1" });
     return json({ id: `c${world.calls.filter((c) => c.url.endsWith("/media")).length}` });
   }
@@ -354,6 +355,17 @@ describe("how a post has done", () => {
     expect((out.body as Json).insights).toEqual({ read: 0, failed: 1, error: "This token cannot read insights." });
     expect(toInstagram()).toHaveLength(2);
     expect(patches()[0].body).toEqual({ insights_error: "This token cannot read insights." });
+  });
+  test("when nothing can be read, the answer says whether each token sees its own account", async () => {
+    world.published = [{ id: "p1", ig_media_id: "m1" }];
+    process.env.INSTAGRAM_CLIPS_ACCESS_TOKEN = "EAAclips";
+    process.env.INSTAGRAM_CLIPS_USER_ID = "888";
+    const out = await numbersNow();
+    delete process.env.INSTAGRAM_CLIPS_ACCESS_TOKEN;
+    delete process.env.INSTAGRAM_CLIPS_USER_ID;
+    expect(String(out.body.error)).toContain("This token cannot read insights.");
+    expect(String(out.body.error)).toContain("The studio's token sees @");
+    expect(String(out.body.error)).not.toContain("EAA");
   });
   test("asking for them now is for a signed-in founder only", async () => {
     world.published = [{ id: "p9", ig_media_id: "ig9" }];
