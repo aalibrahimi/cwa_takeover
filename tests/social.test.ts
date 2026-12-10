@@ -454,7 +454,7 @@ describe("a reel for the clips page", () => {
     expect(toInstagram()[0]).toMatchObject({ url: "https://graph.facebook.com/v25.0/888/media", body: { media_type: "REELS", video_url: "https://cdn.example/clip.mp4", caption: "Words.", share_to_feed: true } });
     expect(patches()[0].body).toMatchObject({ ig_container_id: "c1" });
     expect(toInstagram().filter((c) => c.url.endsWith("/media"))).toHaveLength(1);
-    expect(toInstagram().filter((c) => c.url.includes("status_code"))).toHaveLength(5);
+    expect(toInstagram().filter((c) => c.url.includes("status_code"))).toHaveLength(11);
     expect(toInstagram().some((c) => c.url.endsWith("/media_publish"))).toBe(false);
   });
   test("a later run publishes it once Instagram has taken it in, without handing it over twice", async () => {

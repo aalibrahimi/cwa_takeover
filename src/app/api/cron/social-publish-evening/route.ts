@@ -10,4 +10,5 @@ export { GET } from "../social-publish/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Long enough for Instagram to take two videos in. See ../social-publish/route.ts.
+export const maxDuration = 300;

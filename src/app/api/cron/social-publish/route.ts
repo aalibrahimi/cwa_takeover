@@ -34,7 +34,14 @@ import { pushToPhones } from "../../../../lib/push";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Instagram can take a minute or two over each video, and a run may carry two. At 60 seconds the run was
+// cut off before it could publish anything or record what happened, which is how the first day's posts were missed.
+export const maxDuration = 300;
+
+/** How many times a run asks Instagram whether a reel is ready before leaving it for the next run. */
+const REEL_ASKS = 10;
+/** After this long, a run starts nothing new, so it always has time left to record what it did. */
+const STOP_STARTING_MS = 200_000;
 
 /** How long to wait between asks while Instagram takes a reel in. Tests set it to nothing. */
 const REEL_WAIT_MS = Number(process.env.REEL_WAIT_MS ?? 8000);
@@ -81,10 +88,13 @@ export async function GET(req: Request): Promise<Response> {
   const results: { title: string; status: "published" | "failed" | "processing" | "waiting"; detail?: string; story?: string }[] = [];
   let stories = 0;
   let clipsOut = 0;
+  const started = Date.now();
   for (const post of due) {
+    // Out of time: what is left stays approved and goes out on the next run.
+    if (Date.now() - started > STOP_STARTING_MS) break;
     // A reel goes out in steps over more than one run, because Instagram takes a video in slowly.
     if (isReel(post)) {
-      const step = await runReel(post, REEL_WAIT_MS);
+      const step = await runReel(post, REEL_WAIT_MS, REEL_ASKS);
       results.push({ title: post.title, status: step.status, detail: "detail" in step ? step.detail : undefined });
       if (step.status === "published" && accountOf(post) === "clips") clipsOut++;
       continue;
@@ -108,7 +118,8 @@ export async function GET(req: Request): Promise<Response> {
   if (clipsOut > 0 && (await clipsLeft()) === 0) {
     await pushToPhones({ title: "The Quick Cut has no clips left", body: "The last approved clip just went out. Cut more, or pick the next campaign.", url: "/app", tag: "clips-empty" });
   }
-  const insights = process.env.INSTAGRAM_ACCESS_TOKEN ? await refreshInsights() : { read: 0, failed: 0 };
+  // The numbers are an extra: they are skipped when the run has little time left, and read on the next one.
+  const insights: Awaited<ReturnType<typeof refreshInsights>> = process.env.INSTAGRAM_ACCESS_TOKEN && Date.now() - started < STOP_STARTING_MS ? await refreshInsights() : { read: 0, failed: 0 };
   const numbers = insights.read || insights.failed ? `. Numbers read for ${countOf(insights.read, "post")}${insights.failed ? `, not for ${insights.failed}: ${insights.error}` : ""}` : "";
   await recordJob("social-publish", failed === 0, `${failed ? `${countOf(failed, "post")} did not go out, ${sent} published` : sent ? `${countOf(sent, "post")} published${stories ? `, ${countOf(stories, "story")} too` : ""}` : "Nothing to publish"}${pending ? `, ${countOf(pending, "reel")} still being taken in by Instagram` : ""}${numbers}`);
   return Response.json({ results, insights });
