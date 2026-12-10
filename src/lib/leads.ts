@@ -8,6 +8,9 @@
  *                     something about (not set up for phones, a menu that is a PDF, ordering through a
  *                     delivery app), works out what to offer this one business, and drafts a first email.
  *
+ * Every draft ends with one line saying how to stop the emails, and research() also says which of the
+ * studio's offers fits what was found, by rule, so a price is never the model's to pick.
+ *
  * Nothing here sends an email. The desktop app shows each draft to a founder, who sends it from their own
  * mailbox. A draft may only say what was read on the business's own site: research() works the signals out
  * in code and the model is told to use nothing else.
@@ -256,6 +259,49 @@ export function findingsOf(html: string, signals: SiteSignals, emails: string[],
   return out;
 }
 
+/** What the studio leads with, by key. The desktop app keeps the names and prices (src/app/leads/leads.ts). The two fallbacks, a site paid outright and one fix, are only ever quoted by hand when a lead asks, so they are not here. */
+export const OFFER_KEYS = ["plan"] as const;
+export type OfferKey = (typeof OFFER_KEYS)[number];
+
+/**
+ * Which offer a business is written to about. There is one: the site subscription. A business gets it when
+ * something was found on its site to write about, and nothing when nothing was.
+ * @param signals What the home page showed.
+ * @param findings What findingsOf listed.
+ */
+export function offerFor(signals: SiteSignals, findings: string[]): OfferKey | null {
+  return signals.thin || findings.length === 0 ? null : "plan";
+}
+
+/**
+ * The phone numbers on a page, so the same business can be called as well as written to. A number in a
+ * "tel:" link comes first, since the site itself says that one is for calling; then numbers written in the
+ * way they are in the United States.
+ * @param html The page.
+ * @returns Up to three numbers, as "(408) 555-0134", without repeats.
+ */
+export function phonesIn(html: string): string[] {
+  const linked = [...html.matchAll(/href=["']tel:([^"']+)["']/gi)].map((m) => decodeURIComponent(m[1]));
+  const written = html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").match(/(?:\+?1[\s.-]?)?\(?\b[2-9]\d{2}\)?[\s.-]\d{3}[\s.-]\d{4}\b/g) ?? [];
+  const out: string[] = [];
+  for (const raw of [...linked, ...written]) {
+    const digits = raw.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+    if (digits.length !== 10 || !/^[2-9]/.test(digits)) continue;
+    const said = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+    if (!out.includes(said)) out.push(said);
+  }
+  return out.slice(0, 3);
+}
+
+/** The line under every cold email that says how to stop them. It is written here, not by the model, so it is always there and always the same. */
+export const OPT_OUT = "If you'd rather not hear from me, reply and say so, and I won't write again.";
+
+/**
+ * A draft with the opt-out line under it.
+ * @param body The email as drafted. An empty draft stays empty.
+ */
+const withOptOut = (body: string) => (body ? `${body}\n\n${OPT_OUT}` : "");
+
 /**
  * A page as plain text: no scripts, styles or tags.
  * @param html The page.
@@ -279,6 +325,10 @@ export interface Sender {
   proof: string[];
   /** The studio's postal address, put under the sign-off. */
   address: string;
+  /** What is offered and what it costs, in a sentence or two, as the app keeps it. The email may state this price and no other. Empty to name no price. */
+  offer?: string;
+  /** Sites the studio has built, one a line as "name | address | what kind of business". The email points to the closest one, if any is close. */
+  portfolio?: string[];
 }
 
 /** What research found, and the draft written from it. */
@@ -295,6 +345,10 @@ export interface Researched {
   why: string;
   /** What the studio would do for this business, worked out from the finding and what the studio does. */
   idea: string;
+  /** Which of the studio's offers fits what was found, or null when nothing was. The app puts the price on it. */
+  offer: OfferKey | null;
+  /** The business's phone number as its site gives it, or null. */
+  phone: string | null;
   contactName: string;
   subject: string;
   body: string;
@@ -314,12 +368,16 @@ export async function research(name: string, website: string, sender: Sender): P
   if (!host || !publicHost(host)) return { ok: false, error: "That is not a public website address." };
   const home = (await readPage(`https://${host}`)) ?? (await readPage(`http://${host}`));
   if (!home) return { ok: false, error: "The website could not be opened." };
+  let phones = phonesIn(home.html);
   let emails = emailsIn(home.html, host);
   if (!emails.length) {
     // Most small sites keep the address on a contact page.
     const link = /href=["']([^"']*contact[^"']*)["']/i.exec(home.html)?.[1];
     const contact = await readPage(new URL(link ?? "/contact", home.url).toString());
-    if (contact) emails = emailsIn(contact.html, host);
+    if (contact) {
+      emails = emailsIn(contact.html, host);
+      if (!phones.length) phones = phonesIn(contact.html);
+    }
   }
   const signals = signalsOf(home.html, home.url);
   const findings = findingsOf(home.html, signals, emails);
@@ -336,18 +394,21 @@ export async function research(name: string, website: string, sender: Sender): P
         "`idea`: the specific thing the studio would do about `why`, for this business, in one sentence: what would be built or changed, and what their customer could then do. It must be work that fits `studio.services`. Make it concrete to them, using what `page` says they sell or do. If `why` is empty, set `idea` to an empty string.",
         "If `why` or `idea` is empty, set `subject`, `body`, `followUpSubject` and `followUpBody` to empty strings and stop. No email is better than a vague one.",
         "The email is from one person, `sender.name`, who looked at their site for a couple of minutes and is writing by hand. It must read like that: first person singular, plain words, contractions are fine. It must not read like a campaign.",
-        "`body`, under 80 words, plain text, in this order. (1) A greeting: `contactName`'s first name, or the business's name. (2) One sentence saying `why` as a thing noticed while looking at their site, tied to something literal from `page` (a dish, a service, a location). Not a fault, not a compliment, not an assessment of their business. (3) `idea`, in one or two sentences. (4) At most one statement from `sender.proof`, in the sender's words, or none. Never invent a client, a result, a number or a testimonial. (5) One direct question they can answer in a line.",
+        "If `sender.offer` is not empty, it is the only thing on offer and `idea` must be something it covers. Say what it costs once, in the email, in plain words taken from `sender.offer`: the monthly price and that nothing is paid up front. Never mention any other price, a discount, or another way to pay.",
+        "If `sender.portfolio` has a site for the same kind of business as this one, or one close to it, point to it once: its name and its address, as a site the sender built. Use the one closest match. If none is close, point to none. Never describe a portfolio site beyond what its line says.",
+        "If `page` plainly shows the business serves Spanish speakers (Spanish wording on the page, \"se habla espa\u00f1ol\", or a Spanish name for the business), say in one short clause that the site can be in Spanish as well as English. Otherwise say nothing about languages.",
+        "`body`, under 110 words, plain text, in this order. (1) A greeting: `contactName`'s first name, or the business's name. (2) One sentence saying `why` as a thing noticed while looking at their site, tied to something literal from `page` (a dish, a service, a location). Not a fault, not a compliment, not an assessment of their business. (3) `idea`, in one or two sentences, with the price when `sender.offer` gives one. (4) The portfolio site, if one is close; otherwise at most one statement from `sender.proof`, in the sender's words, or none. Never invent a client, a result, a number or a testimonial. (5) One direct question they can answer in a line.",
         "Never use these or anything like them: came across, reach out, reaching out, hope this finds you, like yours, businesses like, solid, impressive, great work, useful to you, any area where, open to, quick call, touch base, circle back, next level, we wanted to, I wanted to. No exclamation marks. No em dashes. No sentence that could be sent unchanged to another business.",
-        "Sign off with `sender.name` alone. If `sender.address` is not empty put it on its own line under the name. Add nothing after that: no line about unsubscribing or replying to opt out.",
+        "Sign off with `sender.name` alone. If `sender.address` is not empty put it on its own line under the name. Add nothing after that: the line about how to stop these emails is added for you.",
         "`subject`: under 50 characters, lower-key, about their site or business by name, the way a person would title a note. No clickbait, no question marks.",
         "`followUpSubject` and `followUpBody`: a note for four days later, under 40 words, in the same voice, that adds one concrete thought and asks nothing new. Never say following up, checking in, circling back or bumping this.",
         'Shape: {"about":"","contactName":"","why":"","idea":"","subject":"","body":"","followUpSubject":"","followUpBody":""}',
       ].join("\n"),
     },
-    JSON.stringify({ business: { name: name.slice(0, 120), website: `https://${host}` }, findings, page: textOf(home.html).slice(0, 3500), studio: { services: sender.services.slice(0, 500) }, sender: { name: sender.name.slice(0, 80), proof: sender.proof.slice(0, 6).map((p) => p.slice(0, 200)), address: sender.address.slice(0, 200) } }),
+    JSON.stringify({ business: { name: name.slice(0, 120), website: `https://${host}` }, findings, page: textOf(home.html).slice(0, 3500), studio: { services: sender.services.slice(0, 500) }, sender: { name: sender.name.slice(0, 80), proof: sender.proof.slice(0, 6).map((p) => p.slice(0, 200)), address: sender.address.slice(0, 200), offer: (sender.offer ?? "").slice(0, 400), portfolio: (sender.portfolio ?? []).slice(0, 12).map((p) => p.slice(0, 200)) } }),
   );
   if (!out.ok) return { ok: false, error: [out.error, out.providerCode].filter(Boolean).join(" ") };
   const r = out.result;
   const s = (k: string, max: number) => String(r[k] ?? "").trim().slice(0, max);
-  return { ok: true, result: { website: `https://${host}`, email: emails[0] ?? null, emails, signals, findings, about: s("about", 300), why: findings.length ? s("why", 300) : "", idea: findings.length ? s("idea", 400) : "", contactName: s("contactName", 80), subject: findings.length ? s("subject", 120) : "", body: findings.length ? s("body", 2500) : "", followUpSubject: findings.length ? s("followUpSubject", 120) : "", followUpBody: findings.length ? s("followUpBody", 1500) : "" } };
+  return { ok: true, result: { website: `https://${host}`, email: emails[0] ?? null, emails, signals, findings, about: s("about", 300), why: findings.length ? s("why", 300) : "", idea: findings.length ? s("idea", 400) : "", offer: offerFor(signals, findings), phone: phones[0] ?? null, contactName: s("contactName", 80), subject: findings.length ? s("subject", 120) : "", body: findings.length ? withOptOut(s("body", 2500)) : "", followUpSubject: findings.length ? s("followUpSubject", 120) : "", followUpBody: findings.length ? withOptOut(s("followUpBody", 1500)) : "" } };
 }

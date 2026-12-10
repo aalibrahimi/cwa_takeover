@@ -218,3 +218,19 @@ describe("researching one business", () => {
     expect(world.calls.filter((c) => c.url.includes("localhost"))).toHaveLength(0);
   });
 });
+
+describe("the one offer, and the phone number", () => {
+  const base = { mobileReady: true, secure: true, copyrightYear: null, builder: null, canActOnline: true, thin: false };
+  test("a business with something found on its site is written to about the plan, and one with nothing is not", async () => {
+    const lib = await import("../src/lib/leads");
+    expect(lib.offerFor(base, [])).toBeNull();
+    expect(lib.offerFor({ ...base, thin: true }, ["x"])).toBeNull();
+    expect(lib.offerFor({ ...base, mobileReady: false }, ["x"])).toBe("plan");
+    expect(lib.OFFER_KEYS).toEqual(["plan"]);
+  });
+  test("phone numbers are read off the page, the one in a tel link first, each once", async () => {
+    const lib = await import("../src/lib/leads");
+    expect(lib.phonesIn('<p>Call 408.555.0134 or (408) 555-0199</p><a href="tel:+14085550199">Call</a><script>var x = "408-555-0100";</script>')).toEqual(["(408) 555-0199", "(408) 555-0134"]);
+    expect(lib.phonesIn("<p>Order 1234567890123, est. 1998-2024, zip 95112</p>")).toEqual([]);
+  });
+});
