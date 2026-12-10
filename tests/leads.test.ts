@@ -303,3 +303,12 @@ describe("a faulty draft is not kept", () => {
     expect(String(again.body)).toContain("Ali Alibrahimi, Atlas Studio\n1060 Lincoln Ave, San Jose, CA 95125");
   });
 });
+
+describe("the footer year", () => {
+  test("a range of years counts as its last year, however the dash is written", async () => {
+    const { signalsOf } = await import("../src/lib/leads");
+    const page = (footer: string) => `<html><body><p>${"We haul junk across San Jose and the South Bay every day. ".repeat(10)}</p><footer>${footer}</footer></body></html>`;
+    for (const f of ["© 2024 – 2026 Bison", "&copy; 2024 &#8211; 2026 Bison", "© 2024 &ndash; 2026", "Copyright 2024-2026", "© 2024 to 2026"]) expect(signalsOf(page(f), "https://x.example").copyrightYear).toBe(2026);
+    expect(signalsOf(page("© 2019 Aster"), "https://x.example").copyrightYear).toBe(2019);
+  });
+});

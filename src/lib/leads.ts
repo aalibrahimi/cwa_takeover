@@ -218,7 +218,8 @@ export function emailsIn(html: string, host: string): string[] {
 export function signalsOf(html: string, url: string): SiteSignals {
   // A page with almost no text was not really read: say nothing about it.
   if (textOf(html).length < 400) return { mobileReady: true, secure: true, copyrightYear: null, builder: null, canActOnline: true, thin: true };
-  const years = [...html.matchAll(/(?:©|&copy;|&#169;|copyright)(?:\s|<[^>]+>|&nbsp;){0,6}(20\d{2})(?:\s*[-–]\s*(20\d{2}))?/gi)].map((m) => Number(m[2] ?? m[1]));
+  // A range such as "2024 – 2026" counts as its last year, however the dash is written: a footer that says so is up to date.
+  const years = [...html.matchAll(/(?:©|&copy;|&#169;|copyright)(?:\s|<[^>]+>|&nbsp;){0,6}(20\d{2})(?:(?:\s|&nbsp;)*(?:[-–—]|&ndash;|&mdash;|&#821[12];|&#x201[34];|to)(?:\s|&nbsp;)*(20\d{2}))?/gi)].map((m) => Number(m[2] ?? m[1]));
   // Only what the page itself declares, or files it loads from a builder's own servers. A mention of a builder in the text is not one.
   const declared = /<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)/i.exec(html)?.[1];
   const builder = declared ?? (/static\.wixstatic\.com|static\.parastorage\.com/i.test(html) ? "Wix" : /static1\.squarespace\.com|squarespace-cdn\.com/i.test(html) ? "Squarespace" : /img1\.wsimg\.com/i.test(html) ? "GoDaddy" : /cdn\d*\.editmysite\.com/i.test(html) ? "Weebly" : null);
