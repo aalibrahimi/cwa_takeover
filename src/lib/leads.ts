@@ -303,6 +303,26 @@ export const OPT_OUT = "If you'd rather not hear from me, reply and say so, and 
 const withOptOut = (body: string) => (body ? `${body}\n\n${OPT_OUT}` : "");
 
 /**
+ * An email body as it is sent: what was written, then the sender's name, then the postal address on the
+ * line under it, then the line on how to stop these emails. The name and address are put on here and not
+ * left to the writer, so no cold email can go without them. A sign-off the writer added anyway is dropped.
+ * @param body What was written, ending with the question.
+ * @param sender Who it is from: the name and the postal address.
+ * @returns The finished body, or an empty string when nothing was written.
+ */
+export function signed(body: string, sender: { name: string; address: string }): string {
+  const name = sender.name.trim();
+  const address = sender.address.trim();
+  let text = body.trim();
+  if (!text) return "";
+  // Drop trailing lines that repeat the name or the address, so they are never there twice.
+  const lines = text.split("\n");
+  while (lines.length && (!lines[lines.length - 1].trim() || [name, address].filter(Boolean).some((x) => lines[lines.length - 1].trim().toLowerCase() === x.toLowerCase()))) lines.pop();
+  text = lines.join("\n");
+  return withOptOut([text, [name, address].filter(Boolean).join("\n")].filter(Boolean).join("\n\n"));
+}
+
+/**
  * A page as plain text: no scripts, styles or tags.
  * @param html The page.
  */
@@ -394,12 +414,12 @@ export async function research(name: string, website: string, sender: Sender): P
         "`idea`: the specific thing the studio would do about `why`, for this business, in one sentence: what would be built or changed, and what their customer could then do. It must be work that fits `studio.services`. Make it concrete to them, using what `page` says they sell or do. If `why` is empty, set `idea` to an empty string.",
         "If `why` or `idea` is empty, set `subject`, `body`, `followUpSubject` and `followUpBody` to empty strings and stop. No email is better than a vague one.",
         "The email is from one person, `sender.name`, who looked at their site for a couple of minutes and is writing by hand. It must read like that: first person singular, plain words, contractions are fine. It must not read like a campaign.",
-        "If `sender.offer` is not empty, it is the only thing on offer and `idea` must be something it covers. Say what it costs once, in the email, in plain words taken from `sender.offer`: the monthly price and that there is no setup fee. Never say that nothing is paid up front, that it is free to start, or anything like it: the first month is paid at signing. Never mention any other price, a discount, or another way to pay.",
+        "If `sender.offer` is not empty, it is the only thing on offer and `idea` must be made only of what it lists: the site itself, hosting, edits, the quote request form, review requests. Never offer or imply anything it does not list: no email address or mailbox on their domain, no logo, no ads, no search ranking work, no booking or ordering system. When the finding is a personal email address, the idea is the quote request form on the site, so a customer never has to write to that address. Say what it costs once, in the email, in plain words taken from `sender.offer`: the monthly price and that there is no setup fee. Never say that nothing is paid up front, that it is free to start, or anything like it: the first month is paid at signing. Never mention any other price, a discount, or another way to pay.",
         "If `sender.portfolio` has a site built for the same trade as this business, point to it once: its name and its address exactly as its line gives it, as a site the sender built. Use the one closest match. If no line is for this trade, say nothing at all about past sites or a portfolio, and never link the sender's own site or a general portfolio page. Never describe a portfolio site beyond what its line says.",
         "Only if `page` itself shows Spanish (Spanish wording on the page, or \"se habla espa\u00f1ol\"), say in one short clause that the site can be in Spanish as well as English. A name alone is not enough. Otherwise say nothing about languages.",
         "`body`, under 110 words, plain text, in this order. (1) A greeting: `contactName`'s first name, or the business's name. (2) One sentence saying `why` as a thing noticed while looking at their site, tied to something literal from `page` (a dish, a service, a location). Not a fault, not a compliment, not an assessment of their business. (3) `idea`, in one or two sentences, with the price when `sender.offer` gives one. (4) The portfolio site, if one is close; otherwise at most one statement from `sender.proof`, in the sender's words, or none. Never invent a client, a result, a number or a testimonial. (5) One direct question they can answer in a line.",
         "Never use these or anything like them: came across, reach out, reaching out, hope this finds you, like yours, businesses like, solid, impressive, great work, useful to you, any area where, open to, quick call, touch base, circle back, next level, we wanted to, I wanted to. No exclamation marks. No em dashes. No sentence that could be sent unchanged to another business.",
-        "Sign off with `sender.name` alone. If `sender.address` is not empty put it on its own line under the name. Add nothing after that: the line about how to stop these emails is added for you.",
+        "End `body` and `followUpBody` with their last sentence. Do not sign off: the sender's name, postal address and the line about how to stop these emails are added for you.",
         "`subject`: under 50 characters, lower-key, about their site or business by name, the way a person would title a note. No clickbait, no question marks.",
         "`followUpSubject` and `followUpBody`: a note for four days later, under 40 words, in the same voice, that adds one concrete thought and asks nothing new. Never say following up, checking in, circling back or bumping this.",
         'Shape: {"about":"","contactName":"","why":"","idea":"","subject":"","body":"","followUpSubject":"","followUpBody":""}',
@@ -410,5 +430,5 @@ export async function research(name: string, website: string, sender: Sender): P
   if (!out.ok) return { ok: false, error: [out.error, out.providerCode].filter(Boolean).join(" ") };
   const r = out.result;
   const s = (k: string, max: number) => String(r[k] ?? "").trim().slice(0, max);
-  return { ok: true, result: { website: `https://${host}`, email: emails[0] ?? null, emails, signals, findings, about: s("about", 300), why: findings.length ? s("why", 300) : "", idea: findings.length ? s("idea", 400) : "", offer: offerFor(signals, findings), phone: phones[0] ?? null, contactName: s("contactName", 80), subject: findings.length ? s("subject", 120) : "", body: findings.length ? withOptOut(s("body", 2500)) : "", followUpSubject: findings.length ? s("followUpSubject", 120) : "", followUpBody: findings.length ? withOptOut(s("followUpBody", 1500)) : "" } };
+  return { ok: true, result: { website: `https://${host}`, email: emails[0] ?? null, emails, signals, findings, about: s("about", 300), why: findings.length ? s("why", 300) : "", idea: findings.length ? s("idea", 400) : "", offer: offerFor(signals, findings), phone: phones[0] ?? null, contactName: s("contactName", 80), subject: findings.length ? s("subject", 120) : "", body: findings.length ? signed(s("body", 2500), sender) : "", followUpSubject: findings.length ? s("followUpSubject", 120) : "", followUpBody: findings.length ? signed(s("followUpBody", 1500), sender) : "" } };
 }

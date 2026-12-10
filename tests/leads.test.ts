@@ -234,3 +234,18 @@ describe("the one offer, and the phone number", () => {
     expect(lib.phonesIn("<p>Order 1234567890123, est. 1998-2024, zip 95112</p>")).toEqual([]);
   });
 });
+
+describe("the sign-off", () => {
+  const sender = { name: "Ali Alibrahimi, Atlas Studio", address: "1060 Lincoln Ave, Suite 20 #1202, San Jose, CA 95125, United States" };
+  test("puts the name, the postal address and the way out under every body", async () => {
+    const { signed, OPT_OUT } = await import("../src/lib/leads");
+    expect(signed("Hi Dalux,\n\nDo you manage the site yourself?", sender)).toBe(`Hi Dalux,\n\nDo you manage the site yourself?\n\n${sender.name}\n${sender.address}\n\n${OPT_OUT}`);
+  });
+  test("never signs twice when the writer signed anyway, and signs nothing when nothing was written", async () => {
+    const { signed } = await import("../src/lib/leads");
+    const out = signed(`A question?\n\n${sender.name}\n${sender.address}\n`, sender);
+    expect(out.split(sender.name)).toHaveLength(2);
+    expect(out.split(sender.address)).toHaveLength(2);
+    expect(signed("  ", sender)).toBe("");
+  });
+});
