@@ -222,8 +222,8 @@ export function signalsOf(html: string, url: string): SiteSignals {
   // Only what the page itself declares, or files it loads from a builder's own servers. A mention of a builder in the text is not one.
   const declared = /<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)/i.exec(html)?.[1];
   const builder = declared ?? (/static\.wixstatic\.com|static\.parastorage\.com/i.test(html) ? "Wix" : /static1\.squarespace\.com|squarespace-cdn\.com/i.test(html) ? "Squarespace" : /img1\.wsimg\.com/i.test(html) ? "GoDaddy" : /cdn\d*\.editmysite\.com/i.test(html) ? "Weebly" : null);
-  // Any way in counts: a form, a booking tool, or a link whose address or words point at contact, booking or a quote.
-  const wayIn = /<form[\s>]/i.test(html) || /calendly|acuityscheduling|booksy|zocdoc|opentable|cal\.com\//i.test(html) || /<a\b[^>]*href=["'][^"']*(contact|book|appointment|schedul|quote|consult|get-started|request)[^"']*["']/i.test(html) || /<(a|button)\b[^>]*>(?:\s|<[^>]+>)*(contact|book|schedule|request|get a quote|get started|make an appointment)/i.test(html);
+  // Any way in counts: a form, a booking tool, or a link whose address or words point at contact, booking, ordering, a quote or an estimate.
+  const wayIn = /<form[\s>]/i.test(html) || /calendly|acuityscheduling|booksy|zocdoc|opentable|cal\.com\//i.test(html) || /<a\b[^>]*href=["'][^"']*(contact|book|appointment|schedul|quote|estimate|consult|get-started|request|order)[^"']*["']/i.test(html) || /<(a|button)\b[^>]*>(?:\s|<[^>]+>)*(contact|book|schedule|request|get a quote|free estimate|get an estimate|get started|make an appointment|order)/i.test(html);
   return {
     mobileReady: /<meta[^>]+name=["']viewport["']/i.test(html),
     secure: url.startsWith("https://"),
@@ -234,10 +234,16 @@ export function signalsOf(html: string, url: string): SiteSignals {
   };
 }
 
+/** The finding that is only worth writing about when nothing stronger was found: it does not cost the business a job by itself. */
+const WEAK = /^The contact address on the site is a personal /;
+
 /**
- * What was found on a site that the studio could do something about, each as one plain sentence. Every one
- * is something the code saw on the page, never a guess, and only things that are there are listed: a missing
- * feature is not claimed, because a page can hide one from a reader like this.
+ * What was found on a site that the studio could do something about, each as one plain sentence, ranked by
+ * what costs the business jobs: no way to ask for a quote or book, then not set up for phones, then main
+ * information that is hard to read on a phone, then a browser warning, then no reviews shown, then out of
+ * date, and last the things that cost little. Every one is something the code saw on the home page, never
+ * a guess, and each is worded so the owner can check it on their own phone in a few seconds. Speed is not
+ * here because it is not measured.
  * @param html The home page.
  * @param signals What signalsOf worked out from it.
  * @param emails The contact addresses found.
@@ -246,16 +252,56 @@ export function signalsOf(html: string, url: string): SiteSignals {
 export function findingsOf(html: string, signals: SiteSignals, emails: string[], now: Date = new Date()): string[] {
   if (signals.thin) return [];
   const out: string[] = [];
+  if (!signals.canActOnline) out.push("The home page has no form, booking tool or request-a-quote button, so the only way to ask for a price is to call or write an email.");
   if (!signals.mobileReady) out.push("The home page has no mobile viewport setting, so it is not set up for phones.");
-  if (!signals.secure) out.push("The site does not load over https, so browsers mark it as not secure.");
-  if (signals.copyrightYear && signals.copyrightYear <= now.getFullYear() - 2) out.push(`The footer still shows the year ${signals.copyrightYear}.`);
   const links = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,200}?)<\/a>/gi)].map((m) => ({ href: m[1], text: m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().toLowerCase() }));
   const pdf = links.find((l) => /\.pdf(\?|#|$)/i.test(l.href) && /menu|price|service|brochure|catalog/i.test(`${l.href} ${l.text}`));
   if (pdf) out.push(`The ${/menu/i.test(`${pdf.href} ${pdf.text}`) ? "menu" : /price/i.test(`${pdf.href} ${pdf.text}`) ? "price list" : "main information"} opens as a PDF file, which is hard to read on a phone.`);
+  if (!signals.secure) out.push("The site does not load over https, so browsers mark it as not secure.");
+  // Any sign of reviews counts as showing them: the word, a star, or a review site's widget or link.
+  if (!/review|testimonial|what (our )?(customers|clients) say|[\u2605\u2B50]|\b5[- ]star|yelp\.com|google\.com\/maps|trustpilot|birdeye|elfsight/i.test(html)) out.push("The home page shows no customer reviews or testimonials.");
+  if (signals.copyrightYear && signals.copyrightYear <= now.getFullYear() - 2) out.push(`The footer still shows the year ${signals.copyrightYear}.`);
   const ordering = ["doordash", "ubereats", "grubhub", "postmates", "seamless"].filter((k) => links.some((l) => l.href.toLowerCase().includes(k)));
   if (ordering.length) out.push(`Online ordering goes through ${ordering.map((k) => ({ doordash: "DoorDash", ubereats: "Uber Eats", grubhub: "Grubhub", postmates: "Postmates", seamless: "Seamless" })[k]).join(" and ")}, which ${ordering.length === 1 ? "takes" : "take"} a share of each order.`);
   if (signals.builder && /^(wix|squarespace|godaddy|weebly)/i.test(signals.builder)) out.push(`The site is built on ${signals.builder.replace(/\.com$/i, "")}, a template builder.`);
   if (emails[0] && /@(gmail|yahoo|hotmail|outlook|aol|icloud)\./i.test(emails[0])) out.push(`The contact address on the site is a personal ${emails[0].split("@")[1]} address, not one on their own domain.`);
+  return out;
+}
+
+/**
+ * The findings one email is written from: the strongest two at most, so an email never reads as a list of
+ * problems. The personal email address is only kept when nothing stronger was found.
+ * @param findings What findingsOf listed, strongest first.
+ */
+export function leading(findings: string[]): string[] {
+  const strong = findings.filter((f) => !WEAK.test(f));
+  return (strong.length ? strong : findings).slice(0, 2);
+}
+
+/** What a cold email may not mention, because the plan does not include it. */
+const OUTSIDE_PLAN: [RegExp, string][] = [
+  [/mailbox|(professional|branded|business|matching|custom|domain)\s+e-?mail|e-?mail\s+(address\s+)?(on|at|with|under|tied to)\s+(your|their|its|the)(\s+own)?\s+(domain|business name)/i, "an email address or mailbox"],
+  [/\bads?\b|advertis/i, "ads"],
+  [/\bSEO\b|search engine optimi[sz]ation|search ranking|rank(ing)? (higher )?(on|in) google/i, "search ranking work"],
+  [/\blogos?\b|rebrand/i, "a logo"],
+];
+
+/**
+ * What is wrong with a finished cold email, if anything: one with a fault is never kept as a draft.
+ * @param body The finished body, as it would be sent.
+ * @param sender Who it is from: the name and the postal address.
+ * @returns One short phrase a fault. Empty when the email may go.
+ */
+export function draftFaults(body: string, sender: { name: string; address: string }): string[] {
+  const out: string[] = [];
+  const name = sender.name.trim();
+  const address = sender.address.trim();
+  if (!name || !body.includes(name)) out.push("no sign-off");
+  if (!address || !body.includes(address)) out.push("no postal address");
+  if (!body.includes(OPT_OUT)) out.push("no line on how to stop these emails");
+  // What the writer wrote, without the sign-off: a studio's own name or address is not a claim.
+  const written = body.replace(name, "").replace(address, "");
+  for (const [pattern, what] of OUTSIDE_PLAN) if (pattern.test(written)) out.push(`mentions ${what}, which the plan does not include`);
   return out;
 }
 
@@ -374,6 +420,8 @@ export interface Researched {
   body: string;
   followUpSubject: string;
   followUpBody: string;
+  /** Why the draft was not kept, when it was not: what it lacked or mentioned that it may not. Empty when it was kept or nothing was written. */
+  faults: string[];
 }
 
 /**
@@ -400,7 +448,8 @@ export async function research(name: string, website: string, sender: Sender): P
     }
   }
   const signals = signalsOf(home.html, home.url);
-  const findings = findingsOf(home.html, signals, emails);
+  // The email is written from the strongest two findings at most.
+  const findings = leading(findingsOf(home.html, signals, emails));
   const out = await askAxon(
     {
       maxTokens: 1100,
@@ -410,14 +459,14 @@ export async function research(name: string, website: string, sender: Sender): P
         "Your job is to work out what the studio could do for this one business, and write the email from that.",
         "`about`: one plain sentence on what the business does, from `page` only.",
         "`contactName`: the owner's or lead person's name if `page` plainly gives one, otherwise an empty string. Never guess.",
-        "`why`: the one finding from `findings` that matters most to this kind of business, in your own plain words, one sentence. Use only what a finding says. Never comment on the design, speed, search ranking or anything else that is not in `findings`: it was not checked. If `findings` is empty, set `why` to an empty string.",
+        "`findings` holds one or two things seen on their home page, the one that costs them the most work first. `why`: the first finding, in your own plain words, one sentence, said so the owner could check it on their own phone in ten seconds. Use only what the findings say. Never comment on the design, speed, search ranking or anything else that is not in `findings`: it was not checked. If `findings` is empty, set `why` to an empty string.",
         "`idea`: the specific thing the studio would do about `why`, for this business, in one sentence: what would be built or changed, and what their customer could then do. It must be work that fits `studio.services`. Make it concrete to them, using what `page` says they sell or do. If `why` is empty, set `idea` to an empty string.",
         "If `why` or `idea` is empty, set `subject`, `body`, `followUpSubject` and `followUpBody` to empty strings and stop. No email is better than a vague one.",
         "The email is from one person, `sender.name`, who looked at their site for a couple of minutes and is writing by hand. It must read like that: first person singular, plain words, contractions are fine. It must not read like a campaign.",
         "If `sender.offer` is not empty, it is the only thing on offer and `idea` must be made only of what it lists: the site itself, hosting, edits, the quote request form, review requests. Never offer or imply anything it does not list: no email address or mailbox on their domain, no logo, no ads, no search ranking work, no booking or ordering system. When the finding is a personal email address, the idea is the quote request form on the site, so a customer never has to write to that address. Say what it costs once, in the email, in plain words taken from `sender.offer`: the monthly price and that there is no setup fee. Never say that nothing is paid up front, that it is free to start, or anything like it: the first month is paid at signing. Never mention any other price, a discount, or another way to pay.",
         "If `sender.portfolio` has a site built for the same trade as this business, point to it once: its name and its address exactly as its line gives it, as a site the sender built. Use the one closest match. If no line is for this trade, say nothing at all about past sites or a portfolio, and never link the sender's own site or a general portfolio page. Never describe a portfolio site beyond what its line says.",
         "Only if `page` itself shows Spanish (Spanish wording on the page, or \"se habla espa\u00f1ol\"), say in one short clause that the site can be in Spanish as well as English. A name alone is not enough. Otherwise say nothing about languages.",
-        "`body`, under 110 words, plain text, in this order. (1) A greeting: `contactName`'s first name, or the business's name. (2) One sentence saying `why` as a thing noticed while looking at their site, tied to something literal from `page` (a dish, a service, a location). Not a fault, not a compliment, not an assessment of their business. (3) `idea`, in one or two sentences, with the price when `sender.offer` gives one. (4) The portfolio site, if one is close; otherwise at most one statement from `sender.proof`, in the sender's words, or none. Never invent a client, a result, a number or a testimonial. (5) One direct question they can answer in a line.",
+        "`body`, under 110 words, plain text, in this order. (1) A greeting: `contactName`'s first name, or the business's name. (2) One sentence saying `why` as a thing noticed while looking at their site on a phone, tied to something literal from `page` (a service, a location). Say where to look, so they can check it. The second finding may be added in a few words if it belongs with the first; never name more than two things, and never as a list. If the only finding is a personal email address, do not open with it: open with what they do, and mention the address in passing. Not a compliment, not an assessment of their business. (3) `idea`, in one or two sentences, with the price when `sender.offer` gives one. (4) The portfolio site, if one is for their trade; otherwise at most one statement from `sender.proof`, in the sender's words, or none. Never invent a client, a result, a number or a testimonial. (5) One direct question they can answer in a line.",
         "Never use these or anything like them: came across, reach out, reaching out, hope this finds you, like yours, businesses like, solid, impressive, great work, useful to you, any area where, open to, quick call, touch base, circle back, next level, we wanted to, I wanted to. No exclamation marks. No em dashes. No sentence that could be sent unchanged to another business.",
         "End `body` and `followUpBody` with their last sentence. Do not sign off: the sender's name, postal address and the line about how to stop these emails are added for you.",
         "`subject`: under 50 characters, lower-key, about their site or business by name, the way a person would title a note. No clickbait, no question marks.",
@@ -430,5 +479,10 @@ export async function research(name: string, website: string, sender: Sender): P
   if (!out.ok) return { ok: false, error: [out.error, out.providerCode].filter(Boolean).join(" ") };
   const r = out.result;
   const s = (k: string, max: number) => String(r[k] ?? "").trim().slice(0, max);
-  return { ok: true, result: { website: `https://${host}`, email: emails[0] ?? null, emails, signals, findings, about: s("about", 300), why: findings.length ? s("why", 300) : "", idea: findings.length ? s("idea", 400) : "", offer: offerFor(signals, findings), phone: phones[0] ?? null, contactName: s("contactName", 80), subject: findings.length ? s("subject", 120) : "", body: findings.length ? signed(s("body", 2500), sender) : "", followUpSubject: findings.length ? s("followUpSubject", 120) : "", followUpBody: findings.length ? signed(s("followUpBody", 1500), sender) : "" } };
+  const body = findings.length ? signed(s("body", 2500), sender) : "";
+  const followUp = findings.length ? signed(s("followUpBody", 1500), sender) : "";
+  // A draft with a fault is not kept: the business stays a lead with no email written, to be written again.
+  const faults = [...(body ? draftFaults(body, sender) : []), ...(followUp ? draftFaults(followUp, sender) : [])];
+  const keep = !!body && !faults.length;
+  return { ok: true, result: { website: `https://${host}`, email: emails[0] ?? null, emails, signals, findings, about: s("about", 300), why: findings.length ? s("why", 300) : "", idea: findings.length ? s("idea", 400) : "", offer: offerFor(signals, findings), phone: phones[0] ?? null, contactName: s("contactName", 80), subject: keep ? s("subject", 120) : "", body: keep ? body : "", followUpSubject: keep ? s("followUpSubject", 120) : "", followUpBody: keep ? followUp : "", faults } };
 }

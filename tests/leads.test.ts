@@ -164,7 +164,7 @@ describe("researching one business", () => {
     expect(r.why).toBe("Your site is not set up for phones.");
     const facts = JSON.parse(String((world.calls.find((c) => c.url.includes("anthropic"))!.body!.messages as Json[])[0].content)) as Json;
     // The model is handed only what was checked, and what the studio does. It is never handed an offer to repeat.
-    expect(facts.findings).toEqual(["The home page has no mobile viewport setting, so it is not set up for phones.", "The footer still shows the year 2019."]);
+    expect(facts.findings).toEqual(["The home page has no mobile viewport setting, so it is not set up for phones.", "The home page shows no customer reviews or testimonials."]);
     expect(r.findings).toEqual(facts.findings);
     expect(r.idea).toBe("Rebuild the site so patients can book from a phone.");
     expect((facts.studio as Json).services).toBe(SENDER.services);
@@ -191,7 +191,8 @@ describe("researching one business", () => {
     world.pages["https://toast.example/"] = `<html><head><meta name="viewport" content="width=device-width"></head><body><p>${"Brunch all day at our two locations, with fresh pastries and coffee. ".repeat(8)}</p><a href="/files/brunch-menu.pdf">Our <b>Menu</b></a><a href="https://www.doordash.com/store/toast">Order online</a><a href="mailto:toastcafe@gmail.com">Email</a><footer>© 2026 Toast</footer></body></html>`;
     world.modelText = DRAFT;
     const { body } = await asFounder("research", { name: "Toast", website: "toast.example", sender: SENDER });
-    expect((body.result as Json).findings).toEqual(["The menu opens as a PDF file, which is hard to read on a phone.", "Online ordering goes through DoorDash, which takes a share of each order.", "The contact address on the site is a personal gmail.com address, not one on their own domain."]);
+    // The strongest two only: the delivery app's share and the personal address rank below them.
+    expect((body.result as Json).findings).toEqual(["The menu opens as a PDF file, which is hard to read on a phone.", "The home page shows no customer reviews or testimonials."]);
   });
 
   test("a page with no form, booking tool or contact link has no way in", async () => {
@@ -247,5 +248,58 @@ describe("the sign-off", () => {
     expect(out.split(sender.name)).toHaveLength(2);
     expect(out.split(sender.address)).toHaveLength(2);
     expect(signed("  ", sender)).toBe("");
+  });
+});
+
+describe("what an email is written from, and what may never go out", () => {
+  const sender = { name: "Ali Alibrahimi, Atlas Studio", address: "1060 Lincoln Ave, Suite 20 #1202, San Jose, CA 95125, United States" };
+  const words = `<p>${"We haul away furniture, appliances and yard waste across San Jose. ".repeat(8)}</p>`;
+  const base = { mobileReady: true, secure: true, copyrightYear: null, builder: null, canActOnline: true, thin: false };
+  test("findings are ranked by what costs the business jobs, and a personal address comes last", async () => {
+    const { findingsOf, leading } = await import("../src/lib/leads");
+    const all = findingsOf(`<html>${words}<footer>© 2019</footer></html>`, { ...base, canActOnline: false, mobileReady: false, copyrightYear: 2019, builder: "Wix" }, ["haulit@gmail.com"], new Date("2026-12-10"));
+    expect(all.map((f) => f.split(" ").slice(0, 6).join(" "))).toEqual(["The home page has no form,", "The home page has no mobile", "The home page shows no customer", "The footer still shows the year", "The site is built on Wix,", "The contact address on the site"]);
+    // One email names two things at most, the strongest two.
+    expect(leading(all)).toEqual(all.slice(0, 2));
+    // A personal address is only written about when nothing stronger was found.
+    const weak = all[all.length - 1];
+    expect(leading([all[3], weak])).toEqual([all[3]]);
+    expect(leading([weak])).toEqual([weak]);
+    // A page that shows reviews, or has a way to ask for a quote, is not said to lack them.
+    expect(findingsOf(`<html>${words}<a href="/quote">Get a quote</a><h2>Reviews</h2></html>`, base, [], new Date("2026-12-10"))).toEqual([]);
+  });
+  test("a draft with no sign-off, no postal address or no way out fails", async () => {
+    const { draftFaults, signed, OPT_OUT } = await import("../src/lib/leads");
+    const written = "Hi Dalux,\n\nOn a phone, your home page has no way to ask for a price.\n\nDo you manage the site yourself?";
+    expect(draftFaults(signed(written, sender), sender)).toEqual([]);
+    expect(draftFaults(written, sender)).toEqual(["no sign-off", "no postal address", "no line on how to stop these emails"]);
+    expect(draftFaults(`${written}\n\n${sender.name}\n\n${OPT_OUT}`, sender)).toEqual(["no postal address"]);
+    expect(draftFaults(signed(written, { ...sender, address: "" }), { ...sender, address: "" })).toEqual(["no postal address"]);
+  });
+  test("a draft that mentions anything outside the plan fails", async () => {
+    const { draftFaults, signed } = await import("../src/lib/leads");
+    const bad = ["It would also include a professional email on your own domain.", "I'd set up a mailbox for you.", "I'd set up an email address on your domain.", "I can run Google Ads for you too.", "That includes an SEO package.", "I'd also design a new logo."];
+    for (const line of bad) expect(draftFaults(signed(`Hi,\n\n${line}`, sender), sender).some((f) => f.startsWith("mentions"))).toBe(true);
+    // What the plan does list, and a finding about their address, are fine.
+    expect(draftFaults(signed("Hi,\n\nYour contact email is a Gmail address. The plan is $199 a month, no setup fee: hosting, edits, a quote request form and review requests.", sender), sender)).toEqual([]);
+  });
+});
+
+describe("a faulty draft is not kept", () => {
+  test("a draft that offers a mailbox comes back with no email written and says why", async () => {
+    const SENDER = { name: "Ali Alibrahimi, Atlas Studio", services: "Websites built and run for local businesses.", proof: [], address: "1060 Lincoln Ave, San Jose, CA 95125", plan: "A site as a subscription: $199 a month, no setup fee." };
+    world.pages["https://bisonhaul.example/"] = `<html><body><p>${"Bison hauls junk, furniture and yard waste in San Jose. ".repeat(10)}</p><a href="mailto:bisonhaul@gmail.com">Email</a></body></html>`;
+    world.modelText = '{"about":"A junk hauler.","contactName":"","why":"No way to ask for a quote on the home page.","idea":"A quote form.","subject":"Bison Haul site","body":"Hi Bison,\\n\\nI would set up a professional email on your own domain.\\n\\nWho runs the site?","followUpSubject":"One thought","followUpBody":"A quote form would help."}';
+    const { status, body } = await asFounder("research", { name: "Bison Haul", website: "bisonhaul.example", sender: SENDER });
+    expect(status).toBe(200);
+    const r = body.result as Json;
+    expect(r.body).toBe("");
+    expect(r.subject).toBe("");
+    expect((r.faults as string[]).join(" ")).toContain("email address or mailbox");
+    // The same draft without the mailbox is kept, signed and with the way out.
+    world.modelText = world.modelText.replace("I would set up a professional email on your own domain.", "On a phone there is no way to ask for a price.");
+    const again = (await asFounder("research", { name: "Bison Haul", website: "bisonhaul.example", sender: SENDER })).body.result as Json;
+    expect(again.faults).toEqual([]);
+    expect(String(again.body)).toContain("Ali Alibrahimi, Atlas Studio\n1060 Lincoln Ave, San Jose, CA 95125");
   });
 });
