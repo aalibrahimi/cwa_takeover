@@ -261,10 +261,9 @@ describe("what an email is written from, and what may never go out", () => {
     expect(all.map((f) => f.split(" ").slice(0, 6).join(" "))).toEqual(["The home page has no form,", "The home page has no mobile", "The home page shows no customer", "The footer still shows the year", "The site is built on Wix,", "The contact address on the site"]);
     // One email names two things at most, the strongest two.
     expect(leading(all)).toEqual(all.slice(0, 2));
-    // A personal address is only written about when nothing stronger was found.
-    const weak = all[all.length - 1];
-    expect(leading([all[3], weak])).toEqual([all[3]]);
-    expect(leading([weak])).toEqual([weak]);
+    // An old footer year, a template builder or a personal address is not a reason to write.
+    expect(leading(all.slice(3))).toEqual([]);
+    expect(leading([all[2], all[5]])).toEqual([all[2]]);
     // A page that shows reviews, or has a way to ask for a quote, is not said to lack them.
     expect(findingsOf(`<html>${words}<a href="/quote">Get a quote</a><h2>Reviews</h2></html>`, base, [], new Date("2026-12-10"))).toEqual([]);
   });
@@ -310,5 +309,22 @@ describe("the footer year", () => {
     const page = (footer: string) => `<html><body><p>${"We haul junk across San Jose and the South Bay every day. ".repeat(10)}</p><footer>${footer}</footer></body></html>`;
     for (const f of ["© 2024 – 2026 Bison", "&copy; 2024 &#8211; 2026 Bison", "© 2024 &ndash; 2026", "Copyright 2024-2026", "© 2024 to 2026"]) expect(signalsOf(page(f), "https://x.example").copyrightYear).toBe(2026);
     expect(signalsOf(page("© 2019 Aster"), "https://x.example").copyrightYear).toBe(2019);
+  });
+});
+
+describe("only what the site shows", () => {
+  const sender = { name: "Ali Alibrahimi, Atlas Studio", address: "1060 Lincoln Ave, Suite 20 #1202, San Jose, CA 95125, United States" };
+  test("a draft that says the sender read, visited or tested something fails", async () => {
+    const { draftFaults, signed } = await import("../src/lib/leads");
+    const claims = ["I was reading your cleanout pages on my phone.", "I was looking at your site.", "I visited your home page.", "I checked out your booking page.", "On my phone, the menu is hard to read.", "When I looked, there was no quote form.", "I've been going through your services page."];
+    for (const line of claims) expect(draftFaults(signed(`Hi,\n\n${line}`, sender), sender)).toContain("says the sender did something that was not done");
+    expect(draftFaults(signed("Hi Dalux,\n\nYour home page has no way to ask for a quote: the only options are a phone number and an email address.\n\nI build and run sites for local businesses.\n\nWho looks after the site today?", sender), sender)).toEqual([]);
+  });
+  test("a business is named from its own page", async () => {
+    const { siteName } = await import("../src/lib/leads");
+    expect(siteName('<meta property="og:site_name" content="Dalux Junk Removal &amp; Hauling">', "daluxjunkremovalandhauling.com")).toBe("Dalux Junk Removal & Hauling");
+    expect(siteName("<title>Junk Removal San Jose, CA | Bison Junk Removal</title>", "bisonjunk.com")).toBe("Bison Junk Removal");
+    expect(siteName("<title>Landscaper San Jose | Design-Build 38+ Years | JPM Landscape</title>", "jpmlandscape.com")).toBe("JPM Landscape");
+    expect(siteName("<title>Home</title>", "example-haul.com")).toBe("example-haul.com");
   });
 });

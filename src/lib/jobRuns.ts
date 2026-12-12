@@ -7,7 +7,7 @@
 import { db } from "../app/api/stripe/shared";
 
 /** The jobs that record themselves. The names are what the desktop app looks for. */
-export type JobName = "weekly-billing" | "invoice-reminders" | "offer-reminders" | "social-publish";
+export type JobName = "weekly-billing" | "invoice-reminders" | "offer-reminders" | "social-publish" | "leads-find" | "leads-send";
 
 /**
  * Records that a job ran. Never throws: the record is the smaller thing, and the table may not exist yet.

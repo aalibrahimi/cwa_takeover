@@ -1,5 +1,5 @@
 /**
- * POST /api/leads/inbound | /api/leads/find | /api/leads/research
+ * POST /api/leads/inbound | /api/leads/find | /api/leads/research | /api/leads/places
  *
  * Leads for the studio. Three doors, two kinds of caller.
  *
@@ -19,7 +19,11 @@
  *              `plan` is what is offered and its price, in a sentence; `portfolio` is sites the studio built, one a line.
  *              200 { status: "ok", result: { email, emails, signals, findings, about, why, idea, offer, phone, contactName, subject, body, followUpSubject, followUpBody } }
  *
- * find and research cost money and read other people's websites, so they need both the desktop app's signed
+ *   places     Reads Google Maps listings fresh by place ID, for showing a lead's name, phone and rating.
+ *              Nothing from Google is saved but the ID. Body: { ids: string[] } (at most 40)
+ *              200 { status: "ok", places: [{ id, name, phone, rating, reviews, website }] }
+ *
+ * find, research and places cost money and read other people's websites, so they need both the desktop app's signed
  * request (../../email/signedRequest.ts) and, in `x-user-token`, the Supabase token of a signed-in CEO or COO.
  *
  * Needs in the database: migrations/leads_01.sql (in the desktop repo).
@@ -36,6 +40,7 @@ import { db } from "../../stripe/shared";
 import { FOUNDER_RANK, userFromToken } from "../../../../lib/appAuth";
 import { domainOf, findBusinesses, research, triage, type FormMessage } from "../../../../lib/leads";
 import { notify } from "../../../../lib/notify";
+import { placeDetails } from "../../../../lib/places";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -121,6 +126,16 @@ app.post("/research", async (c) => {
   const out = await research(name, website, { name: text(s.name, 80), services, proof: Array.isArray(s.proof) ? s.proof.filter((p): p is string => typeof p === "string") : [], address: text(s.address, 200), offer: text(s.plan, 400), portfolio: Array.isArray(s.portfolio) ? s.portfolio.filter((p): p is string => typeof p === "string") : [] });
   if (!out.ok) return c.json({ error: out.error }, 502);
   return c.json({ status: "ok", result: out.result });
+});
+
+app.post("/places", async (c) => {
+  const asked = await founderBody(c);
+  if ("refused" in asked) return asked.refused;
+  const ids = Array.isArray(asked.body.ids) ? asked.body.ids.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{10,200}$/.test(x)) : [];
+  if (!ids.length) return c.json({ status: "ok", places: [] });
+  // Asked fresh each time and never saved: Google's terms let only the place ID be kept.
+  const places = await placeDetails(ids);
+  return c.json({ status: "ok", places: places.map((p) => ({ id: p.id, name: p.name, phone: p.phone, rating: p.rating, reviews: p.reviews, website: p.website })) });
 });
 
 export const POST = handle(app);
