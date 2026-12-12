@@ -54,7 +54,7 @@ export async function GET(req: Request): Promise<Response> {
   }
   const results: { key: string; project: string; status: "done" | "failed"; error?: string }[] = [];
   for (const r of asked) {
-    const out = await carryOut(r);
+    const out = await carryOut(r, req);
     const targets = r.targets?.length ? r.targets : ["production"];
     // The plain value is cleared once it has been dealt with: the record keeps what was set, not what it was set to.
     await db("PATCH", `vault_pushes?id=eq.${r.id}`, { status: out.ok ? "done" : "failed", error: out.ok ? null : out.error, key: out.key, targets, plain_value: null, done_by: r.recipe ? `recipe ${r.recipe}` : "vault", done_at: new Date().toISOString() }).catch(() => undefined);
@@ -67,9 +67,10 @@ export async function GET(req: Request): Promise<Response> {
 /**
  * Carries out one request.
  * @param r The request.
+ * @param req The request this run is serving, which a keyless recipe reads Vercel's identity token from.
  * @returns The variable's name, and whether it was set or why not. The reason never carries a secret.
  */
-async function carryOut(r: Ask): Promise<{ ok: true; key: string } | { ok: false; key: string; error: string }> {
+async function carryOut(r: Ask, req: Request): Promise<{ ok: true; key: string } | { ok: false; key: string; error: string }> {
   const targets = (r.targets?.length ? r.targets : ["production"]).filter((t) => t === "production" || t === "preview");
   if (!PROJECT_NAME.test(r.project)) return { ok: false, key: r.key, error: "The project's name is not one." };
   if (!targets.length) return { ok: false, key: r.key, error: "It must apply to production, preview, or both." };
@@ -77,8 +78,8 @@ async function carryOut(r: Ask): Promise<{ ok: true; key: string } | { ok: false
     const recipe = RECIPES[r.recipe];
     if (!recipe) return { ok: false, key: r.key, error: `There is no recipe called ${r.recipe}.` };
     const missing = recipe.needs.filter((n) => !process.env[n]);
-    if (missing.length) return { ok: false, key: recipe.sets, error: `The recipe needs ${missing.join(" and ")} on the website first. A founder pastes it in the Keys tile.` };
-    const made = await recipe.make(r.project);
+    if (missing.length) return { ok: false, key: recipe.sets, error: `The recipe needs ${missing.join(" and ")} on the website first.` };
+    const made = await recipe.make(r.project, req);
     if (!made.ok) return { ok: false, key: recipe.sets, error: made.error };
     const set = await setEnv(r.project, recipe.sets, made.value, targets);
     return set.ok ? { ok: true, key: recipe.sets } : { ok: false, key: recipe.sets, error: set.error };

@@ -2,6 +2,9 @@
  * recipes.ts. Key recipes: each one makes a key at its provider and hands it straight to Vercel, so a key
  * can be made and put in place with nobody copying it, and no assistant or chat ever seeing it.
  *
+ * A recipe signs in to its provider with no stored key where the provider allows it: Google trusts this
+ * project's own identity on Vercel (see googleToken). So there is no key file to make, paste or leak.
+ *
  * A recipe is plain code. The key is made inside `make`, passed one step on to Vercel, and gone when the
  * function returns. It is never logged, saved or returned to a caller.
  *
@@ -10,8 +13,6 @@
  *
  * To add one: write its `make`, list the environment variables it needs on this website, and add it to RECIPES.
  */
-
-import { createSign } from "node:crypto";
 
 /** One recipe. */
 export interface Recipe {
@@ -24,37 +25,59 @@ export interface Recipe {
   /**
    * Makes the key at the provider.
    * @param project The Vercel project the key is for, used to name the key at the provider.
+   * @param req The request being served. A recipe that signs in with no key file reads Vercel's identity token from it.
    * @returns The key, or why it could not be made. The reason never carries a secret.
    */
-  make: (project: string) => Promise<{ ok: true; value: string } | { ok: false; error: string }>;
+  make: (project: string, req?: Request) => Promise<{ ok: true; value: string } | { ok: false; error: string }>;
+}
+
+/** Where Google's side of the keyless sign-in lives. None of these is a secret: they are names and numbers. */
+const GOOGLE = {
+  /** The Google Cloud project keys are made in. */
+  project: () => process.env.GOOGLE_VAULT_PROJECT ?? "",
+  /** That project's number. */
+  number: () => process.env.GOOGLE_VAULT_PROJECT_NUMBER ?? "",
+  /** The service account that may make keys, by its email address. */
+  identity: () => process.env.GOOGLE_VAULT_IDENTITY ?? "",
+  /** The workload identity pool and its provider, as named in Google Cloud. */
+  pool: "vercel",
+  provider: "vercel",
+};
+
+/**
+ * This deployment's identity token from Vercel: a short-lived statement, signed by Vercel, that the code
+ * running is this project in this environment. It is not a stored secret and cannot be used after an hour.
+ * @param req The request being served, which carries the token.
+ */
+function vercelIdentity(req: Request | undefined): string {
+  const store = (globalThis as Record<symbol, unknown>)[Symbol.for("@vercel/request-context")] as { get?: () => { headers?: Record<string, string> } | undefined } | undefined;
+  return req?.headers.get("x-vercel-oidc-token") ?? store?.get?.()?.headers?.["x-vercel-oidc-token"] ?? process.env.VERCEL_OIDC_TOKEN ?? "";
 }
 
 /**
- * A short-lived access token for Google's APIs, from the service account in GOOGLE_SERVICE_ACCOUNT.
- * @returns The token and the service account's Google Cloud project, or why it could not be had.
+ * A short-lived access token for Google's APIs, had with no key file: Vercel's identity token is shown to
+ * Google, which trusts it for this one project in production (a workload identity pool), and lets it act as
+ * the vault's service account.
+ * @param req The request being served, which carries Vercel's identity token.
+ * @returns The token and the Google Cloud project, or why it could not be had.
  */
-async function googleToken(): Promise<{ ok: true; token: string; project: string } | { ok: false; error: string }> {
-  let account: { client_email?: string; private_key?: string; project_id?: string };
+async function googleToken(req: Request | undefined): Promise<{ ok: true; token: string; project: string } | { ok: false; error: string }> {
+  const subject = vercelIdentity(req);
+  if (!subject) return { ok: false, error: "Vercel gave this run no identity token. Is OIDC federation on for the project, and is this running on Vercel?" };
+  /**
+   * Google's own words for a refusal.
+   * @param data What it answered.
+   * @param status The HTTP status.
+   */
+  const reason = (data: Record<string, unknown>, status: number) => String((data.error as { message?: string } | undefined)?.message ?? data.error_description ?? `Google answered ${status}.`).slice(0, 300);
   try {
-    account = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT ?? "") as typeof account;
-  } catch {
-    return { ok: false, error: "GOOGLE_SERVICE_ACCOUNT is not set on the website, or is not the service account's JSON." };
-  }
-  if (!account.client_email || !account.private_key || !account.project_id) return { ok: false, error: "GOOGLE_SERVICE_ACCOUNT is missing client_email, private_key or project_id." };
-  const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
-  const now = Math.floor(Date.now() / 1000);
-  const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iss: account.client_email, scope: "https://www.googleapis.com/auth/cloud-platform", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 600 })}`;
-  let assertion: string;
-  try {
-    assertion = `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(account.private_key, "base64url")}`;
-  } catch {
-    return { ok: false, error: "The service account's private key could not be used to sign." };
-  }
-  try {
-    const res = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }).toString() });
-    const data = (await res.json().catch(() => ({}))) as { access_token?: string; error_description?: string };
-    if (!res.ok || !data.access_token) return { ok: false, error: `Google did not sign the service account in: ${data.error_description ?? res.status}` };
-    return { ok: true, token: data.access_token, project: account.project_id };
+    const sts = await fetch("https://sts.googleapis.com/v1/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ grantType: "urn:ietf:params:oauth:grant-type:token-exchange", audience: `//iam.googleapis.com/projects/${GOOGLE.number()}/locations/global/workloadIdentityPools/${GOOGLE.pool}/providers/${GOOGLE.provider}`, scope: "https://www.googleapis.com/auth/cloud-platform", requestedTokenType: "urn:ietf:params:oauth:token-type:access_token", subjectTokenType: "urn:ietf:params:oauth:token-type:jwt", subjectToken: subject }) });
+    const federated = (await sts.json().catch(() => ({}))) as { access_token?: string };
+    if (!sts.ok || !federated.access_token) return { ok: false, error: `Google did not accept Vercel's identity: ${reason(federated as Record<string, unknown>, sts.status)}` };
+    const as = await fetch(`https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(GOOGLE.identity())}:generateAccessToken`, { method: "POST", headers: { Authorization: `Bearer ${federated.access_token}`, "Content-Type": "application/json" }, body: JSON.stringify({ scope: ["https://www.googleapis.com/auth/cloud-platform"], lifetime: "600s" }) });
+    const acting = (await as.json().catch(() => ({}))) as { accessToken?: string };
+    if (!as.ok || !acting.accessToken) return { ok: false, error: `Google did not let the site act as the vault's service account: ${reason(acting as Record<string, unknown>, as.status)}` };
+    return { ok: true, token: acting.accessToken, project: GOOGLE.project() };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Google could not be reached." };
   }
@@ -67,9 +90,10 @@ const GOOGLE_WAIT_MS = Number(process.env.RECIPE_WAIT_MS ?? 1500);
  * Makes a Google API key that only works for the given APIs.
  * @param label The key's name in Google Cloud.
  * @param services The APIs it may call, e.g. "places.googleapis.com".
+ * @param req The request being served, which carries Vercel's identity token.
  */
-async function googleApiKey(label: string, services: string[]): Promise<{ ok: true; value: string } | { ok: false; error: string }> {
-  const auth = await googleToken();
+async function googleApiKey(label: string, services: string[], req: Request | undefined): Promise<{ ok: true; value: string } | { ok: false; error: string }> {
+  const auth = await googleToken(req);
   if (!auth.ok) return auth;
   const headers = { Authorization: `Bearer ${auth.token}`, "Content-Type": "application/json" };
   /**
@@ -105,8 +129,9 @@ export const RECIPES: Record<string, Recipe> = {
   "google-places-key": {
     title: "A Google key for Places API (New)",
     sets: "GOOGLE_PLACES_KEY",
-    needs: ["GOOGLE_SERVICE_ACCOUNT"],
-    make: (project) => googleApiKey(`takeover ${project} places`, ["places.googleapis.com"]),
+    // Names and numbers, not secrets. The sign-in itself uses no stored key.
+    needs: ["GOOGLE_VAULT_PROJECT", "GOOGLE_VAULT_PROJECT_NUMBER", "GOOGLE_VAULT_IDENTITY"],
+    make: (project, req) => googleApiKey(`takeover ${project} places`, ["places.googleapis.com"], req),
   },
 };
 

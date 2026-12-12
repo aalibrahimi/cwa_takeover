@@ -8,18 +8,19 @@
  * plain value but never a secret and never over a value that is there.
  */
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 
 process.env.CRON_SECRET = "c".repeat(32);
 process.env.SUPABASE_URL = "https://db.example";
 process.env.SUPABASE_SERVICE_ROLE = "service";
 process.env.VERCEL_TOKEN = "vercel-token";
 process.env.RECIPE_WAIT_MS = "0";
-const ACCOUNT = JSON.stringify({ client_email: "vault@takeover-prod.iam.gserviceaccount.com", project_id: "takeover-prod", private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) });
+const WHERE = { GOOGLE_VAULT_PROJECT: "takeover-prod", GOOGLE_VAULT_PROJECT_NUMBER: "594109007342", GOOGLE_VAULT_IDENTITY: "takeover-vault@takeover-prod.iam.gserviceaccount.com" };
+/** Vercel's identity token for this run. Short-lived, and not a stored secret. */
+const BADGE = "eyJ.vercel-identity-token.sig";
 
 type Json = Record<string, unknown>;
 const MADE = "AIzaSy-made-by-google-in-the-test-0001";
-const world = { calls: [] as { method: string; url: string; body: string }[], asked: [] as Json[], existing: ["STRIPE_SECRET_KEY"], googleRefuses: false };
+const world = { calls: [] as { method: string; url: string; body: string }[], asked: [] as Json[], existing: ["STRIPE_SECRET_KEY"], googleRefuses: false, stsRefuses: false, noBadge: false };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
@@ -28,7 +29,8 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
   world.calls.push({ method, url, body: String(init.body ?? "") });
   if (url.startsWith("https://db.example/rest/v1/vault_pushes") && method === "GET") return json(world.asked);
   if (url.startsWith("https://db.example/rest/v1/")) return json(method === "GET" ? [] : [{}], method === "GET" ? 200 : 201);
-  if (url === "https://oauth2.googleapis.com/token") return json({ access_token: "ya29.google-access" });
+  if (url === "https://sts.googleapis.com/v1/token") return world.stsRefuses ? json({ error: "invalid_grant", error_description: "The audience in ID Token does not match the expected audience." }, 400) : json({ access_token: "federated-token" });
+  if (url.startsWith("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/")) return json({ accessToken: "ya29.acting-as-the-vault" });
   if (url === "https://apikeys.googleapis.com/v2/projects/takeover-prod/locations/global/keys") return world.googleRefuses ? json({ error: { message: "Permission 'apikeys.keys.create' denied." } }, 403) : json({ name: "operations/akmf.1", done: false });
   if (url === "https://apikeys.googleapis.com/v2/operations/akmf.1") return json({ name: "operations/akmf.1", done: true, response: { name: "projects/1/locations/global/keys/k1" } });
   if (url === "https://apikeys.googleapis.com/v2/projects/1/locations/global/keys/k1/keyString") return json({ keyString: MADE });
@@ -44,12 +46,12 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   globalThis.fetch = fakeFetch as typeof fetch;
-  process.env.GOOGLE_SERVICE_ACCOUNT = ACCOUNT;
-  Object.assign(world, { calls: [], asked: [], existing: ["STRIPE_SECRET_KEY"], googleRefuses: false });
+  Object.assign(process.env, WHERE);
+  Object.assign(world, { calls: [], asked: [], existing: ["STRIPE_SECRET_KEY"], googleRefuses: false, stsRefuses: false, noBadge: false });
 });
 
 const run = async (secret = process.env.CRON_SECRET!) => {
-  const r = await route.GET(new Request("http://site/api/cron/vault-run", { headers: { authorization: `Bearer ${secret}` } }));
+  const r = await route.GET(new Request("http://site/api/cron/vault-run", { headers: { authorization: `Bearer ${secret}`, ...(world.noBadge ? {} : { "x-vercel-oidc-token": BADGE }) } }));
   return { status: r.status, text: await r.clone().text(), body: (await r.json()) as { results: Json[] } };
 };
 const ask = (extra: Json) => ({ id: "33333333-3333-4333-8333-333333333333", project: "cwa-takeover", key: "", targets: ["production"], requested_by: "claude", recipe: null, plain_value: null, ...extra });
@@ -65,6 +67,10 @@ describe("a recipe", () => {
     world.asked = [ask({ recipe: "google-places-key" })];
     const out = await run();
     expect(out.body.results).toEqual([{ key: "GOOGLE_PLACES_KEY", project: "cwa-takeover", status: "done" }]);
+    // It signs in with Vercel's identity and no key file: the badge is shown to Google for this project's pool.
+    const shown = JSON.parse(world.calls.find((c) => c.url === "https://sts.googleapis.com/v1/token")!.body) as Json;
+    expect(shown).toMatchObject({ subjectToken: BADGE, audience: "//iam.googleapis.com/projects/594109007342/locations/global/workloadIdentityPools/vercel/providers/vercel" });
+    expect(world.calls.some((c) => c.url.includes("/serviceAccounts/takeover-vault%40takeover-prod.iam.gserviceaccount.com:generateAccessToken"))).toBe(true);
     const made = world.calls.find((c) => c.url.endsWith("/locations/global/keys"))!;
     expect(JSON.parse(made.body)).toMatchObject({ restrictions: { apiTargets: [{ service: "places.googleapis.com" }] } });
     const [set] = toVercelSet();
@@ -80,11 +86,17 @@ describe("a recipe", () => {
     expect(out.body.results[0]).toMatchObject({ status: "failed", error: "There is no recipe called make-me-a-stripe-key." });
     expect(world.calls.filter((c) => c.url.includes("googleapis.com") || c.url.includes("api.vercel.com"))).toHaveLength(0);
   });
-  test("says what it needs when the provider's credential is not there, and when the provider refuses", async () => {
-    delete process.env.GOOGLE_SERVICE_ACCOUNT;
+  test("says what is missing, and passes on a refusal from Google in its own words", async () => {
+    delete process.env.GOOGLE_VAULT_IDENTITY;
     world.asked = [ask({ recipe: "google-places-key" })];
-    expect((await run()).body.results[0].error).toContain("needs GOOGLE_SERVICE_ACCOUNT");
-    process.env.GOOGLE_SERVICE_ACCOUNT = ACCOUNT;
+    expect((await run()).body.results[0].error).toContain("needs GOOGLE_VAULT_IDENTITY");
+    Object.assign(process.env, WHERE);
+    world.noBadge = true;
+    expect((await run()).body.results[0].error).toContain("no identity token");
+    world.noBadge = false;
+    world.stsRefuses = true;
+    expect((await run()).body.results[0].error).toContain("did not accept Vercel's identity: The audience in ID Token does not match");
+    world.stsRefuses = false;
     world.googleRefuses = true;
     expect((await run()).body.results[0]).toMatchObject({ status: "failed", error: "Permission 'apikeys.keys.create' denied." });
     expect(toVercelSet()).toHaveLength(0);
