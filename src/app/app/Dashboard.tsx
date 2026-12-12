@@ -8,7 +8,7 @@
 
 import { useMemo } from "react";
 import { Card, Empty, Glyph, Quiet, Stat, daysAgo, hours, label, localDay, money, when } from "./kit";
-import { amount, daysCovered, dueAt, isMine, madeAt, placeOf, sumsFor, type Data, type Me } from "./data";
+import { amount, byUrgency, daysCovered, dueAt, isMine, madeAt, placeOf, sumsFor, type Data, type Me } from "./data";
 import { TaskRow } from "./Tasks";
 import { updateGlyph } from "./Updates";
 import type { View } from "./page";
@@ -28,7 +28,7 @@ export function Dashboard({ me, data, go }: { me: Me; data: Data; go: (view: Vie
   const owed = unpaid.reduce((a, i) => a + amount(i), 0);
   const month = localDay(new Date()).slice(0, 7);
   const paidThisMonth = invoices.filter((i) => i.status === "paid" && (i.paid_at ?? "").startsWith(month)).reduce((a, i) => a + amount(i), 0);
-  const mine = useMemo(() => tasks.filter((t) => t.status !== "done" && isMine(t, me.username)), [tasks, me.username]);
+  const mine = useMemo(() => tasks.filter((t) => t.status !== "done" && isMine(t, me.username)).sort(byUrgency), [tasks, me.username]);
   const endOfToday = new Date(new Date().setHours(23, 59, 59, 999));
   const dueNow = mine.filter((t) => {
     const d = dueAt(t);

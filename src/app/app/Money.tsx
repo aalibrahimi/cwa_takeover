@@ -21,7 +21,8 @@ const exact = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { min
  */
 export function Money({ data }: { data: Data }) {
   const { invoices, wallet } = data;
-  const unpaid = useMemo(() => invoices.filter((i) => i.status !== "paid").sort((a, b) => (madeAt(a)?.getTime() ?? 0) - (madeAt(b)?.getTime() ?? 0)), [invoices]);
+  // Only invoices raised to a client count as owed, as on the Dashboard. The old ones with no client behind them were tests and are left out.
+  const unpaid = useMemo(() => invoices.filter((i) => i.status !== "paid" && i.client_account_id).sort((a, b) => (madeAt(a)?.getTime() ?? 0) - (madeAt(b)?.getTime() ?? 0)), [invoices]);
   const paid = useMemo(() => invoices.filter((i) => i.status === "paid").sort((a, b) => (b.paid_at ?? "").localeCompare(a.paid_at ?? "")), [invoices]);
   const owed = unpaid.reduce((a, i) => a + amount(i), 0);
   const month = localDay(new Date()).slice(0, 7);

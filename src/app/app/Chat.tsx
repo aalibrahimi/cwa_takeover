@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { getAppSupabase } from "@/lib/appSupabase";
 import { Glyph, when } from "./kit";
 import type { Me } from "./data";
+import { chatTitle } from "./data";
 
 interface Message {
   msg_id: number;
@@ -69,7 +70,7 @@ const words = (raw: string) =>
  * @param group The stored name.
  * @param me The reader's username, left out of the name.
  */
-const titleOf = (group: string, me: string) => (group === "General" ? "General" : group.split(/[-_,]/).filter((n) => n.trim() && n.trim().toLowerCase() !== me.toLowerCase()).join(", ") || group);
+const titleOf = chatTitle;
 
 /**
  * The Chat section.

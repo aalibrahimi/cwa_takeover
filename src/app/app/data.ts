@@ -145,6 +145,24 @@ export const placeOf = (t: Task, clients: Client[], projects: Project[]): string
  * @param t The task.
  * @param username The person.
  */
+/**
+ * Orders open tasks the way they need doing: the soonest due first, one with no date last, and the higher
+ * priority first when two are due together.
+ * @param a One task.
+ * @param b Another.
+ */
+export const byUrgency = (a: Task, b: Task) => (dueAt(a)?.getTime() ?? Infinity) - (dueAt(b)?.getTime() ?? Infinity) || ({ high: 3, medium: 2, low: 1 }[b.priority ?? "medium"] ?? 2) - ({ high: 3, medium: 2, low: 1 }[a.priority ?? "medium"] ?? 2);
+/**
+ * A conversation's name as a person reads it: "General", a channel's own name, or for a direct message
+ * (kept as "dm::Ali::Sem") the other person's name.
+ * @param group The conversation as it is kept.
+ * @param me The signed-in person's username.
+ */
+export const chatTitle = (group: string, me: string) => {
+  if (!group.startsWith("dm::")) return group === "General" ? "General" : group.split(/[-_,]/).filter((n) => n.trim() && n.trim().toLowerCase() !== me.toLowerCase()).join(", ") || group;
+  const people = group.split("::").slice(1).map((n) => n.trim()).filter(Boolean);
+  return people.filter((n) => n.toLowerCase() !== me.toLowerCase()).join(", ") || people[0] || group;
+};
 export const isMine = (t: Task, username: string) => (t.assignee ?? []).some((a) => a.toLowerCase() === username.toLowerCase());
 
 /**
