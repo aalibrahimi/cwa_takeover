@@ -73,10 +73,11 @@ export async function envNames(project: string): Promise<{ ok: true; names: EnvN
  * @param key The variable's name.
  * @param value Its value. Sent to Vercel and kept nowhere else.
  * @param targets Where it applies.
+ * @param plain True for a value that is not a secret (an address, an id): it is stored so it can be read back in Vercel's dashboard. A secret is stored as sensitive, which cannot be.
  * @returns ok, or Vercel's reason with the value taken out of it.
  */
-export async function setEnv(project: string, key: string, value: string, targets: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
-  const out = await vercel("POST", `/v10/projects/${encodeURIComponent(project)}/env?upsert=true`, { key, value, type: "sensitive", target: targets, comment: "Set from the Takeover vault" });
+export async function setEnv(project: string, key: string, value: string, targets: string[], plain = false): Promise<{ ok: true } | { ok: false; error: string }> {
+  const out = await vercel("POST", `/v10/projects/${encodeURIComponent(project)}/env?upsert=true`, { key, value, type: plain ? "encrypted" : "sensitive", target: targets, comment: "Set from the Takeover vault" });
   /**
    * A reason with the value removed, in case Vercel repeated it.
    * @param reason What Vercel said.
