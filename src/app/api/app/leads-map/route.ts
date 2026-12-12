@@ -32,7 +32,7 @@ export const maxDuration = 60;
 
 /** The picture's size before Google doubles it for sharp screens. 640 is the widest Google gives. */
 const WIDTH = 640;
-const HEIGHT = 350;
+const HEIGHT = 420;
 /** At most this many lookups in one go, since each is a paid request to Google. */
 const LOOKUPS = 30;
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
