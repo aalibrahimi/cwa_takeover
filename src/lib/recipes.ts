@@ -133,6 +133,12 @@ export const RECIPES: Record<string, Recipe> = {
     needs: ["GOOGLE_VAULT_PROJECT", "GOOGLE_VAULT_PROJECT_NUMBER", "GOOGLE_VAULT_IDENTITY"],
     make: (project, req) => googleApiKey(`takeover ${project} places`, ["places.googleapis.com"], req),
   },
+  "google-maps-key": {
+    title: "A Google key for pictures of the map (Maps Static API)",
+    sets: "GOOGLE_MAPS_KEY",
+    needs: ["GOOGLE_VAULT_PROJECT", "GOOGLE_VAULT_PROJECT_NUMBER", "GOOGLE_VAULT_IDENTITY"],
+    make: (project, req) => googleApiKey(`takeover ${project} maps`, ["static-maps-backend.googleapis.com"], req),
+  },
 };
 
 /** Names that are secrets by their look. A value for one of these is never taken from a request: it comes from a recipe, or a founder pastes it. */

@@ -26,6 +26,8 @@ export interface Place {
   website: string | null;
   /** True when Google lists it as operating. */
   open: boolean;
+  /** Where it is, for a pin on the map, or null when Google gave no position. Read fresh, never stored. */
+  at?: { lat: number; lng: number } | null;
 }
 
 /** Which of the three kinds of lead a listing is, or why it is not one. */
@@ -78,12 +80,21 @@ export function groupOf(p: Place): LeadGroup {
  * One listing out of what Google sends.
  * @param raw A place from the API.
  */
-function placeOf(raw: Record<string, unknown>): Place {
-  const name = (raw.displayName as { text?: string } | undefined)?.text ?? "";
-  return { id: String(raw.id ?? ""), name, phone: typeof raw.nationalPhoneNumber === "string" ? raw.nationalPhoneNumber : null, rating: typeof raw.rating === "number" ? raw.rating : null, reviews: typeof raw.userRatingCount === "number" ? raw.userRatingCount : 0, website: typeof raw.websiteUri === "string" ? raw.websiteUri : null, open: (raw.businessStatus ?? "OPERATIONAL") === "OPERATIONAL" };
+/**
+ * A listing's position as Google gives it, or null when it is missing or not a pair of numbers.
+ * @param raw The listing's `location` field.
+ */
+function latLng(raw: unknown): { lat: number; lng: number } | null {
+  const l = raw as { latitude?: unknown; longitude?: unknown } | undefined;
+  return l && typeof l.latitude === "number" && typeof l.longitude === "number" ? { lat: l.latitude, lng: l.longitude } : null;
 }
 
-const FIELDS = ["id", "displayName", "nationalPhoneNumber", "rating", "userRatingCount", "websiteUri", "businessStatus"];
+function placeOf(raw: Record<string, unknown>): Place {
+  const name = (raw.displayName as { text?: string } | undefined)?.text ?? "";
+  return { id: String(raw.id ?? ""), name, phone: typeof raw.nationalPhoneNumber === "string" ? raw.nationalPhoneNumber : null, rating: typeof raw.rating === "number" ? raw.rating : null, reviews: typeof raw.userRatingCount === "number" ? raw.userRatingCount : 0, website: typeof raw.websiteUri === "string" ? raw.websiteUri : null, open: (raw.businessStatus ?? "OPERATIONAL") === "OPERATIONAL", at: latLng(raw.location) };
+}
+
+const FIELDS = ["id", "displayName", "nationalPhoneNumber", "rating", "userRatingCount", "websiteUri", "businessStatus", "location"];
 
 /**
  * Searches Google Maps listings for a kind of business in a place. One request, up to 20 listings.
