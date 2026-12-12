@@ -119,7 +119,7 @@ export async function GET(req: Request): Promise<Response> {
   const summary = `${countOf(count.found, "new listing")}: ${countOf(count.drafted, "draft")} ready, ${count.call} to call, ${count.skipped + count.filtered} left out${count.later ? `, ${count.later} for a later run` : ""}${errors.length ? `. ${errors[0]}` : ""}`;
   if (!dry) {
     await recordJob("leads-find", errors.length === 0, summary);
-    if (count.drafted || count.call) await pushToPhones({ title: "Outreach found new leads", body: `${countOf(count.drafted, "draft")} ready to read, ${count.call} to call.`, url: "/app", tag: "leads-find" });
+    if (count.drafted || count.call) await pushToPhones({ title: "Outreach found new leads", body: `${countOf(count.drafted, "draft")} ready to read, ${count.call} to call.`, url: "/app?go=outreach", tag: "leads-find" });
   }
   return Response.json({ dry, count, errors, summary });
 }

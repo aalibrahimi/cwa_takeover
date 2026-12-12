@@ -59,7 +59,7 @@ async function gmail(path: "send" | "bounces", body: Record<string, unknown>): P
  */
 async function pause(reason: string): Promise<void> {
   await db("PATCH", "outreach_state?id=eq.1", { paused: reason.slice(0, 400), updated_at: new Date().toISOString() });
-  await pushToPhones({ title: "Outreach has stopped sending", body: reason.slice(0, 170), url: "/app", tag: "leads-paused" });
+  await pushToPhones({ title: "Outreach has stopped sending", body: reason.slice(0, 170), url: "/app?go=outreach", tag: "leads-paused" });
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -126,6 +126,6 @@ export async function GET(req: Request): Promise<Response> {
   }
   const waiting = drafted.filter((l) => !l.call_only && !l.do_not_contact && !l.approved_at).length;
   await recordJob("leads-send", true, `${sent ? `${countOf(sent, "email")} sent` : "Nothing to send"}${held.length ? `, ${held.length} held` : ""}${!state.auto && waiting ? `, ${countOf(waiting, "draft")} waiting for a yes` : ""}`);
-  if (sent) await pushToPhones({ title: `${countOf(sent, "outreach email")} sent`, body: `${sentToday + sent} of 5 today.${held.length ? ` ${held.length} held.` : ""}`, url: "/app", tag: "leads-send" });
+  if (sent) await pushToPhones({ title: `${countOf(sent, "outreach email")} sent`, body: `${sentToday + sent} of 5 today.${held.length ? ` ${held.length} held.` : ""}`, url: "/app?go=outreach", tag: "leads-send" });
   return Response.json({ sent, held, sentToday: sentToday + sent });
 }

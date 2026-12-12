@@ -4,6 +4,7 @@
  * A web app for the two founders, made to be added to the iPhone home screen. Sign in with your email and
  * PIN, then:
  *   Dashboard   four figures, what needs you, your tasks, unpaid invoices, hours and the latest updates.
+ *   Outreach    who to call, the drafts waiting, what went out today, and the switch for sending.
  *   Tasks       yours or everyone's. Tick one off, or give one to someone.
  *   Clients     each client with what they owe, what they paid, time this month and what is not billed yet.
  *   Money       the wallet (Stripe balance), this month against last, unpaid and paid invoices, payouts.
@@ -27,6 +28,7 @@ import { Chat } from "./Chat";
 import { Clients } from "./Clients";
 import { Dashboard } from "./Dashboard";
 import { Money } from "./Money";
+import { Outreach } from "./Outreach";
 import { Tasks } from "./Tasks";
 import { Updates } from "./Updates";
 import { Glyph, label } from "./kit";
@@ -36,9 +38,10 @@ const FOUNDER_RANK = 99;
 /** The founders' roles by name, as the desktop app knows them. Either the rank or the role lets a founder in. */
 const FOUNDER_ROLES = ["ceo", "coo"];
 
-export type View = "dashboard" | "tasks" | "clients" | "money" | "chat" | "updates";
+export type View = "dashboard" | "outreach" | "tasks" | "clients" | "money" | "chat" | "updates";
 const VIEWS: { key: View; name: string }[] = [
   { key: "dashboard", name: "Dashboard" },
+  { key: "outreach", name: "Outreach" },
   { key: "tasks", name: "Tasks" },
   { key: "clients", name: "Clients" },
   { key: "money", name: "Money" },
@@ -217,6 +220,7 @@ function Shell({ me, token }: { me: Me; token: string }) {
         )}
         <main className={`min-h-0 flex-1 ${view === "chat" ? "overflow-hidden" : "overflow-y-auto"}`}>
           {view === "dashboard" && <Dashboard me={me} data={data} go={go} />}
+          {view === "outreach" && <Outreach token={token} />}
           {view === "tasks" && <Tasks me={me} data={data} />}
           {view === "clients" && <Clients data={data} />}
           {view === "money" && <Money data={data} />}

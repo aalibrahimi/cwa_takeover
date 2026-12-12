@@ -97,3 +97,85 @@ export function cronAuthorized(req: Request, equal: (a: Buffer, b: Buffer) => bo
     return false;
   }
 }
+
+/** A lead as the phone's Outreach page reads it from the database. */
+export interface PhoneRow {
+  id: string;
+  business: string | null;
+  email: string | null;
+  phone: string | null;
+  website: string | null;
+  stage: string;
+  kind: string;
+  lead_group: string | null;
+  call_only: boolean | null;
+  place_id: string | null;
+  draft_subject: string | null;
+  draft_body: string | null;
+  why: string | null;
+  notes: string | null;
+  do_not_contact: boolean;
+  sent_at: string | null;
+  created_at: string;
+}
+
+/** A Google Maps listing as read just now. Shown, never saved. */
+export interface PhoneListing {
+  id: string;
+  name: string;
+  phone: string | null;
+  rating: number | null;
+  reviews: number;
+}
+
+/** How the website starts the note on a draft it would not send. */
+export const HELD = "Held, not sent:";
+
+/**
+ * When the website next sends: 17:30 UTC on a weekday.
+ * @param now The current time.
+ */
+export function nextSend(now: Date): Date {
+  const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 17, 30));
+  while (at <= now || at.getUTCDay() === 0 || at.getUTCDay() === 6) at.setUTCDate(at.getUTCDate() + 1);
+  return at;
+}
+
+/**
+ * Outreach as the phone shows it: who to call, the drafts waiting, and what went out today.
+ * A lead to call with a number comes before one without, and the better reviewed first. A lead found on
+ * Google Maps takes its name, number and rating from its listing as read now.
+ * @param rows The leads that are open: new ones to call, drafted ones, and those written to lately.
+ * @param listings The listings read for the leads that have a place ID.
+ * @param now The current time.
+ */
+export function phoneOutreach(rows: PhoneRow[], listings: PhoneListing[], now: Date) {
+  const byPlace = new Map(listings.map((l) => [l.id, l]));
+  const real = rows.filter((r) => r.kind === "lead" && !r.do_not_contact);
+  const toCall = real
+    .filter((r) => r.stage === "new" && (r.call_only || (!r.email && !!r.phone)))
+    .map((r) => {
+      const listing = r.place_id ? byPlace.get(r.place_id) : undefined;
+      return {
+        id: r.id,
+        name: r.business?.trim() || listing?.name || "A Google Maps listing",
+        phone: r.phone ?? listing?.phone ?? null,
+        rating: listing?.rating ?? null,
+        reviews: listing?.reviews ?? 0,
+        fromMaps: !!listing,
+        why: r.lead_group === "none" ? "No website" : r.lead_group === "social" ? "A social page for a website" : r.why?.trim() || "",
+        website: r.website,
+        called: /(^|\s)Called /.test(r.notes ?? ""),
+      };
+    })
+    .sort((a, b) => Number(a.called) - Number(b.called) || Number(!!b.phone) - Number(!!a.phone) || b.reviews - a.reviews);
+  const drafts = real
+    .filter((r) => r.stage === "drafted" && !!r.email && !!r.draft_body?.trim())
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map((r) => ({ id: r.id, name: r.business?.trim() || r.email!, to: r.email!, subject: r.draft_subject ?? "", body: r.draft_body!, why: r.why ?? "", held: r.notes?.startsWith(HELD) ? r.notes.slice(HELD.length).trim().replace(/\.$/, "") : "" }));
+  const sent = real
+    .filter((r) => r.stage === "sent" && !!r.sent_at && r.sent_at >= dayStart(now))
+    .sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)))
+    .map((r) => ({ id: r.id, name: r.business?.trim() || r.email || "Someone", at: r.sent_at! }));
+  return { toCall, drafts, sent };
+}
