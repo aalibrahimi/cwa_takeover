@@ -10,8 +10,8 @@
  *
  * A request for a secret with no recipe is left alone: it waits in the Keys tile for a founder to paste it.
  *
- * Every request carried out, or refused, is said on the founders' phones. A set takes effect on the
- * project's next deploy.
+ * Every request carried out, or refused, is said on the founders' phones. A project that had something set
+ * is then deployed again from the build it is serving, so the new values take effect with nobody pressing anything.
  *
  * Auth: `Authorization: Bearer <CRON_SECRET>`, which Vercel Cron sends.
  *
@@ -24,7 +24,7 @@ import { db } from "../../stripe/shared";
 import { cronAuthorized } from "../../../../lib/outreach";
 import { pushToPhones } from "../../../../lib/push";
 import { RECIPES, plainProblem } from "../../../../lib/recipes";
-import { KEY_NAME, PROJECT_NAME, envNames, setEnv } from "../../../../lib/vercel";
+import { KEY_NAME, PROJECT_NAME, envNames, redeploy, setEnv } from "../../../../lib/vercel";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,9 +59,16 @@ export async function GET(req: Request): Promise<Response> {
     // The plain value is cleared once it has been dealt with: the record keeps what was set, not what it was set to.
     await db("PATCH", `vault_pushes?id=eq.${r.id}`, { status: out.ok ? "done" : "failed", error: out.ok ? null : out.error, key: out.key, targets, plain_value: null, done_by: r.recipe ? `recipe ${r.recipe}` : "vault", done_at: new Date().toISOString() }).catch(() => undefined);
     results.push({ key: out.key, project: r.project, status: out.ok ? "done" : "failed", error: out.ok ? undefined : out.error });
-    await pushToPhones(out.ok ? { title: `${out.key} is set on ${r.project}`, body: `${r.recipe ? `Made by the ${r.recipe} recipe` : "A plain value"}, asked for by ${r.requested_by}. It takes effect on the next deploy.`, url: "/app", tag: "vault" } : { title: `${out.key} was not set on ${r.project}`, body: out.error.slice(0, 170), url: "/app", tag: "vault" });
+    await pushToPhones(out.ok ? { title: `${out.key} is set on ${r.project}`, body: `${r.recipe ? `Made by the ${r.recipe} recipe` : "A plain value"}, asked for by ${r.requested_by}. It takes effect once the project has deployed again, which is starting now.`, url: "/app", tag: "vault" } : { title: `${out.key} was not set on ${r.project}`, body: out.error.slice(0, 170), url: "/app", tag: "vault" });
   }
-  return Response.json({ results });
+  // What was set only takes effect on a deploy, so each project that got something is deployed again, once.
+  const deployed: { project: string; ok: boolean; error?: string }[] = [];
+  for (const project of [...new Set(results.filter((r) => r.status === "done").map((r) => r.project))]) {
+    const out = await redeploy(project);
+    deployed.push({ project, ok: out.ok, error: out.ok ? undefined : out.error });
+    if (!out.ok) await pushToPhones({ title: `${project} was not deployed again`, body: `What was set waits for its next deploy. ${out.error}`.slice(0, 170), url: "/app", tag: "vault" });
+  }
+  return Response.json({ results, deployed });
 }
 
 /**

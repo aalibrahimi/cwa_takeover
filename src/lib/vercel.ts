@@ -88,3 +88,18 @@ export async function setEnv(project: string, key: string, value: string, target
   if (failed.length) return { ok: false, error: safe(failed[0].error?.message ?? "Vercel did not set it.") };
   return { ok: true };
 }
+
+/**
+ * Deploys a project's production again from the build it is serving now, so variables that were just set
+ * take effect. Nothing about the code changes.
+ * @param project The project's name.
+ * @returns ok, or why it could not be started.
+ */
+export async function redeploy(project: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const latest = await vercel("GET", `/v7/deployments?projectId=${encodeURIComponent(project)}&target=production&state=READY&limit=1`);
+  if (!latest.ok) return latest;
+  const id = ((latest.data.deployments as { uid?: string }[] | undefined) ?? [])[0]?.uid;
+  if (!id) return { ok: false, error: `${project} has no finished production deploy to repeat.` };
+  const out = await vercel("POST", "/v13/deployments?forceNew=1", { name: project, deploymentId: id, target: "production" });
+  return out.ok ? { ok: true } : out;
+}

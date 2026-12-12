@@ -34,6 +34,8 @@ const fakeFetch = async (input: string | URL | Request, init: RequestInit = {}):
   if (url === "https://apikeys.googleapis.com/v2/projects/takeover-prod/locations/global/keys") return world.googleRefuses ? json({ error: { message: "Permission 'apikeys.keys.create' denied." } }, 403) : json({ name: "operations/akmf.1", done: false });
   if (url === "https://apikeys.googleapis.com/v2/operations/akmf.1") return json({ name: "operations/akmf.1", done: true, response: { name: "projects/1/locations/global/keys/k1" } });
   if (url === "https://apikeys.googleapis.com/v2/projects/1/locations/global/keys/k1/keyString") return json({ keyString: MADE });
+  if (url.startsWith("https://api.vercel.com/v7/deployments")) return json({ deployments: [{ uid: "dpl_live" }] });
+  if (url.startsWith("https://api.vercel.com/v13/deployments")) return json({ id: "dpl_new" });
   if (url.startsWith("https://api.vercel.com/v9/projects/")) return json({ envs: world.existing.map((key) => ({ key, target: ["production"] })) });
   if (url.startsWith("https://api.vercel.com/v10/projects/")) return json({ created: {}, failed: [] }, 201);
   return new Response("not found", { status: 404 });
@@ -52,7 +54,7 @@ beforeEach(() => {
 
 const run = async (secret = process.env.CRON_SECRET!) => {
   const r = await route.GET(new Request("http://site/api/cron/vault-run", { headers: { authorization: `Bearer ${secret}`, ...(world.noBadge ? {} : { "x-vercel-oidc-token": BADGE }) } }));
-  return { status: r.status, text: await r.clone().text(), body: (await r.json()) as { results: Json[] } };
+  return { status: r.status, text: await r.clone().text(), body: (await r.json()) as { results: Json[]; deployed: Json[] } };
 };
 const ask = (extra: Json) => ({ id: "33333333-3333-4333-8333-333333333333", project: "cwa-takeover", key: "", targets: ["production"], requested_by: "claude", recipe: null, plain_value: null, ...extra });
 const toVercelSet = () => world.calls.filter((c) => c.url.startsWith("https://api.vercel.com/v10/"));
@@ -110,6 +112,19 @@ describe("a plain value", () => {
     expect(out.body.results[0]).toMatchObject({ key: "OUTREACH_GMAIL_URL", status: "done" });
     expect(JSON.parse(toVercelSet()[0].body)).toMatchObject({ key: "OUTREACH_GMAIL_URL", value: "https://www.takeover.systems", type: "encrypted" });
     expect(recorded()[0]).toMatchObject({ status: "done", plain_value: null, done_by: "vault" });
+  });
+  test("a project that had something set is deployed again, once, from the build it is serving", async () => {
+    world.asked = [ask({ key: "OUTREACH_GMAIL_URL", plain_value: "https://www.takeover.systems" }), ask({ id: "44444444-4444-4444-8444-444444444444", key: "OUTREACH_COMPANY_NAME", plain_value: "TakeOver Systems" })];
+    const out = await run();
+    expect(out.body.deployed).toEqual([{ project: "cwa-takeover", ok: true }]);
+    const again = world.calls.filter((c) => c.url.startsWith("https://api.vercel.com/v13/deployments"));
+    expect(again).toHaveLength(1);
+    expect(JSON.parse(again[0].body)).toEqual({ name: "cwa-takeover", deploymentId: "dpl_live", target: "production" });
+  });
+  test("nothing is deployed when nothing was set", async () => {
+    world.asked = [ask({ recipe: "make-me-a-stripe-key" })];
+    expect((await run()).body.deployed).toEqual([]);
+    expect(world.calls.filter((c) => c.url.includes("/deployments"))).toHaveLength(0);
   });
   test("a request can add, never replace", async () => {
     world.existing = ["OUTREACH_GMAIL_URL"];
