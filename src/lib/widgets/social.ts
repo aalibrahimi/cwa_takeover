@@ -32,7 +32,8 @@ export const social: Adapter = async (): Promise<Widget> => {
       title: "Social",
       figure: String(queued.length),
       caption: queued.length === 1 ? "post going out" : "posts going out",
-      line: [...out].reverse().map((p) => ({ label: (p.published_at ?? "").slice(5, 10), value: p.insights?.reach ?? 0 })),
+      // One point a day, so a day with several posts is one label and not the same date three times.
+      line: [...[...out].reverse().reduce((days, p) => days.set((p.published_at ?? "").slice(5, 10), (days.get((p.published_at ?? "").slice(5, 10)) ?? 0) + (p.insights?.reach ?? 0)), new Map<string, number>())].map(([label, value]) => ({ label, value })),
       rows: [
         { label: "Next", value: next ? `${next.title}, ${next.publish_at ? when(next.publish_at) : "no time set"}` : "nothing queued", status: next ? "ok" : "watch" },
         { label: "Last", value: last ? `${last.title}, ${last.published_at ? when(last.published_at) : ""}` : "nothing published yet" },
