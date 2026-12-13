@@ -5,6 +5,7 @@
  */
 
 import { db } from "../app/api/stripe/shared";
+import { recordEvent } from "./events";
 
 /** The jobs that record themselves. The names are what the desktop app looks for. */
 export type JobName = "weekly-billing" | "invoice-reminders" | "offer-reminders" | "social-publish" | "leads-find" | "leads-send" | "widgets";
@@ -18,6 +19,8 @@ export type JobName = "weekly-billing" | "invoice-reminders" | "offer-reminders"
 export async function recordJob(job: JobName, ok: boolean, summary: string): Promise<void> {
   try {
     await db("POST", "job_runs", { job, ok, summary: summary.slice(0, 300) });
+    // A failed run is also an event, once an hour at most for the same job, so it shows wherever events do.
+    if (!ok) await recordEvent({ kind: "job.failed", title: `The ${job} job failed`, detail: summary, link: "/work?tab=operations", ref: `${job}:${new Date().toISOString().slice(0, 13)}` });
   } catch (e) {
     console.error("[job-runs] could not record", job, e);
   }
