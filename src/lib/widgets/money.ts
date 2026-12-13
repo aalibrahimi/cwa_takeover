@@ -14,7 +14,7 @@ interface Balance {
 
 export const money: Adapter = async (): Promise<Widget> => {
   try {
-    const b = await stripe<Balance>("GET", "/v1/balance");
+    const b = await stripe<Balance>("GET", "/balance");
     /**
      * The dollars in one part of the balance.
      * @param part The amounts Stripe lists, in cents.
