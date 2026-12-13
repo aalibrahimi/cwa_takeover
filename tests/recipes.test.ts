@@ -105,6 +105,29 @@ describe("a recipe", () => {
   });
 });
 
+describe("the signing secret", () => {
+  const SIGNING = "h".repeat(40);
+  test("is copied to the B2B site's project, in the one call to Vercel, and shown nowhere else", async () => {
+    process.env.EMAIL_HMAC_SECRET = SIGNING;
+    world.asked = [ask({ recipe: "b2b-signing-secret", project: "takeover-b2b" })];
+    const out = await run();
+    expect(out.body.results).toEqual([{ key: "EMAIL_HMAC_SECRET", project: "takeover-b2b", status: "done" }]);
+    expect(JSON.parse(toVercelSet()[0].body)).toMatchObject({ key: "EMAIL_HMAC_SECRET", value: SIGNING, type: "sensitive" });
+    expect(world.calls.filter((c) => c.body.includes(SIGNING))).toHaveLength(1);
+    expect(out.text).not.toContain(SIGNING);
+  });
+  test("goes to no other project, and is not asked for when this site has none", async () => {
+    process.env.EMAIL_HMAC_SECRET = SIGNING;
+    world.asked = [ask({ recipe: "b2b-signing-secret", project: "some-client-site" })];
+    expect((await run()).body.results[0]).toMatchObject({ status: "failed", error: "This recipe only sets the B2B site's project (takeover.systems). Ask for it on that project." });
+    expect(toVercelSet()).toHaveLength(0);
+    delete process.env.EMAIL_HMAC_SECRET;
+    world.asked = [ask({ recipe: "b2b-signing-secret", project: "takeover-b2b" })];
+    expect((await run()).body.results[0].error).toContain("needs EMAIL_HMAC_SECRET");
+    expect(toVercelSet()).toHaveLength(0);
+  });
+});
+
 describe("a plain value", () => {
   test("a new name that is not a secret's is set, readable, and its value leaves the record", async () => {
     world.asked = [ask({ key: "OUTREACH_GMAIL_URL", plain_value: "https://www.takeover.systems" })];

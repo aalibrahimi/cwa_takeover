@@ -175,6 +175,8 @@ describe("sending", () => {
     expect(body.sent).toBe(1);
     expect(sends().map((c) => c.body!.to)).toEqual(["4@biz.example"]);
     expect(sends()[0].body).toMatchObject({ user_supa_id: process.env.OUTREACH_SENDER_SUPA_ID, company_name: "CodeWithAli", subject: "Your site" });
+    // The request says when it was signed, so the B2B site can check it once it holds the secret.
+    expect(typeof sends()[0].body!.signed_at).toBe("string");
     expect(patched("leads").map((c) => c.body!.stage)).toEqual(["sent"]);
   });
   test("stops at five a day, counting what already went out today in California", async () => {

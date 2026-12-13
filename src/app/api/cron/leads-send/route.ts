@@ -16,14 +16,16 @@
  * claim it may not make is held and not sent.
  *
  * Gmail is reached through the Takeover B2B site, which holds the connection (its /api/gmail/send and
- * /api/gmail/bounces).
+ * /api/gmail/bounces). Each request to it is signed with EMAIL_HMAC_SECRET (src/lib/signOut.ts), which the
+ * B2B site checks before it sends anything.
  *
  * Auth: `Authorization: Bearer <CRON_SECRET>`, which Vercel Cron sends.
  * Query: ?dry=1 lists what would go out and changes nothing.
  *
  * Needs in the database: migrations/leads_03.sql (in the desktop repo).
  * Env: CRON_SECRET, SUPABASE_URL, SUPABASE_SERVICE_ROLE, OUTREACH_GMAIL_URL (the B2B site's address),
- *      OUTREACH_SENDER_SUPA_ID (whose Gmail sends), OUTREACH_COMPANY_NAME (their company, as the app names it).
+ *      OUTREACH_SENDER_SUPA_ID (whose Gmail sends), OUTREACH_COMPANY_NAME (their company, as the app names it),
+ *      EMAIL_HMAC_SECRET (signs the requests to the B2B site; this site already has it).
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -33,6 +35,7 @@ import { draftFaults } from "../../../../lib/leads";
 import { SENDER, cronAuthorized, dayStart, toSend, type Sendable } from "../../../../lib/outreach";
 import { pushToPhones } from "../../../../lib/push";
 import { recordEvent } from "../../../../lib/events";
+import { signedBody } from "../../../../lib/signOut";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,7 +49,8 @@ export const maxDuration = 60;
  */
 async function gmail(path: "send" | "bounces", body: Record<string, unknown>): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
   try {
-    const res = await fetch(`${(process.env.OUTREACH_GMAIL_URL ?? "").replace(/\/$/, "")}/api/gmail/${path}`, { method: "POST", headers: { "Content-Type": "application/json", "TakeOver-App": "true" }, body: JSON.stringify({ user_supa_id: process.env.OUTREACH_SENDER_SUPA_ID, company_name: process.env.OUTREACH_COMPANY_NAME ?? "", ...body }) });
+    const signed = signedBody({ user_supa_id: process.env.OUTREACH_SENDER_SUPA_ID, company_name: process.env.OUTREACH_COMPANY_NAME ?? "", ...body }, process.env.EMAIL_HMAC_SECRET, new Date());
+    const res = await fetch(`${(process.env.OUTREACH_GMAIL_URL ?? "").replace(/\/$/, "")}/api/gmail/${path}`, { method: "POST", headers: { "Content-Type": "application/json", "TakeOver-App": "true", ...signed.headers }, body: signed.raw });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     return res.ok ? { ok: true, data } : { ok: false, error: String(data.error ?? `Gmail answered ${res.status}.`) };
   } catch (e) {

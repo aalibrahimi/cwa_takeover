@@ -145,8 +145,18 @@ async function supabaseServiceKey(ref: string): Promise<{ ok: true; value: strin
   }
 }
 
+/** What the B2B site's Vercel project may be called. The signing secret is copied there and to no other project. */
+const B2B_PROJECT = /b2b|takeover[-_.]?(site|systems)/i;
+
 /** The menu. */
 export const RECIPES: Record<string, Recipe> = {
+  "b2b-signing-secret": {
+    title: "This site's request-signing secret, copied to the B2B site so it refuses unsigned Gmail sends",
+    sets: "EMAIL_HMAC_SECRET",
+    // The secret this site already holds. Nothing new is made: it is handed one step on, to Vercel.
+    needs: ["EMAIL_HMAC_SECRET"],
+    make: async (project) => (B2B_PROJECT.test(project) ? { ok: true, value: process.env.EMAIL_HMAC_SECRET ?? "" } : { ok: false, error: "This recipe only sets the B2B site's project (takeover.systems). Ask for it on that project." }),
+  },
   "google-places-key": {
     title: "A Google key for Places API (New)",
     sets: "GOOGLE_PLACES_KEY",
