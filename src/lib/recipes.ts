@@ -124,6 +124,27 @@ async function googleApiKey(label: string, services: string[], req: Request | un
   }
 }
 
+/**
+ * Reads a Supabase project's service key from Supabase's own management API, so it can be set on Vercel with
+ * nobody copying it. Supabase has no keyless sign-in for this, so the recipe needs one thing a founder
+ * pastes once: SUPABASE_ACCESS_TOKEN, an access token for the Supabase account. With it, the key of any
+ * project on that account can be put in place by recipe.
+ * @param ref The Supabase project's reference id, the part of its address before ".supabase.co".
+ */
+async function supabaseServiceKey(ref: string): Promise<{ ok: true; value: string } | { ok: false; error: string }> {
+  const token = process.env.SUPABASE_ACCESS_TOKEN;
+  if (!token) return { ok: false, error: "SUPABASE_ACCESS_TOKEN is not set on the website. A founder pastes it in the Keys tile." };
+  try {
+    const res = await fetch(`https://api.supabase.com/v1/projects/${encodeURIComponent(ref)}/api-keys?reveal=true`, { headers: { Authorization: `Bearer ${token}` } });
+    const body = (await res.json().catch(() => null)) as { name?: string; api_key?: string }[] | { message?: string } | null;
+    if (!res.ok || !Array.isArray(body)) return { ok: false, error: String((body as { message?: string } | null)?.message ?? `Supabase answered ${res.status}.`).slice(0, 300) };
+    const key = body.find((k) => k.name === "service_role")?.api_key;
+    return key ? { ok: true, value: key } : { ok: false, error: "Supabase listed no service key for that project." };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Supabase could not be reached." };
+  }
+}
+
 /** The menu. */
 export const RECIPES: Record<string, Recipe> = {
   "google-places-key": {
@@ -132,6 +153,13 @@ export const RECIPES: Record<string, Recipe> = {
     // Names and numbers, not secrets. The sign-in itself uses no stored key.
     needs: ["GOOGLE_VAULT_PROJECT", "GOOGLE_VAULT_PROJECT_NUMBER", "GOOGLE_VAULT_IDENTITY"],
     make: (project, req) => googleApiKey(`takeover ${project} places`, ["places.googleapis.com"], req),
+  },
+  "supabase-paperdesk-key": {
+    title: "The service key of the PhantomForge Supabase project, for the Paperdesk widget",
+    sets: "PAPERDESK_SUPABASE_KEY",
+    needs: ["SUPABASE_ACCESS_TOKEN"],
+    // The project's reference id is part of its public address, not a secret.
+    make: () => supabaseServiceKey("rqqhaqgelcagsdggjebx"),
   },
   "google-maps-key": {
     title: "A Google key for pictures of the map (Maps Static API)",
