@@ -32,6 +32,7 @@ import { countOf, recordJob } from "../../../../lib/jobRuns";
 import { draftFaults } from "../../../../lib/leads";
 import { SENDER, cronAuthorized, dayStart, toSend, type Sendable } from "../../../../lib/outreach";
 import { pushToPhones } from "../../../../lib/push";
+import { recordEvent } from "../../../../lib/events";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -126,6 +127,7 @@ export async function GET(req: Request): Promise<Response> {
   }
   const waiting = drafted.filter((l) => !l.call_only && !l.do_not_contact && !l.approved_at).length;
   await recordJob("leads-send", true, `${sent ? `${countOf(sent, "email")} sent` : "Nothing to send"}${held.length ? `, ${held.length} held` : ""}${!state.auto && waiting ? `, ${countOf(waiting, "draft")} waiting for a yes` : ""}`);
+  if (sent) await recordEvent({ kind: "outreach.sent", title: `${countOf(sent, "outreach email")} sent`, detail: `${sentToday + sent} of 5 today.`, link: "/sales", ref: `outreach-sent:${new Date().toISOString().slice(0, 13)}` });
   if (sent) await pushToPhones({ title: `${countOf(sent, "outreach email")} sent`, body: `${sentToday + sent} of 5 today.${held.length ? ` ${held.length} held.` : ""}`, url: "/app?go=outreach", tag: "leads-send" });
   return Response.json({ sent, held, sentToday: sentToday + sent });
 }

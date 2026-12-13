@@ -31,6 +31,7 @@
  */
 
 import { notify } from "../../../../lib/notify";
+import { recordEvent } from "../../../../lib/events";
 import { Hono } from "hono";
 import { handle } from "hono/vercel";
 import { logger } from "hono/logger";
@@ -208,6 +209,7 @@ app.post("/webhook", async (c) => {
     if (session.payment_link) {
       await stripe("POST", `/payment_links/${session.payment_link}`, { active: "false" }).catch((e) => console.error("[stripe webhook] could not switch the link off", session.payment_link, e));
     }
+    await recordEvent({ kind: "invoice.paid", title: `${invoice.client_name?.trim() || "A client"} paid invoice #${invoiceId}: ${usd(paidCents)}`, detail: event.livemode === false ? "Sandbox payment: no real money moved." : "By card, through Stripe.", link: "/money", ref: `invoice:${invoiceId}` });
     const emails = await sendPaymentEmails(invoice, paidCents, new Date(event.created * 1000), reference, event.livemode !== false);
     await notify({ kind: "invoice_paid", title: `${invoice.client_name?.trim() || "A client"} paid invoice #${invoice.invoice_id}: ${usd(paidCents)}`, body: event.livemode === false ? "Sandbox payment: no real money moved." : "Paid by card through Stripe.", clientId: invoice.client_account_id, invoiceId: invoice.invoice_id });
     return c.json({ received: true, invoiceId, paid: true, emails });

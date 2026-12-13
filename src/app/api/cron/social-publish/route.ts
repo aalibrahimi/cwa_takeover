@@ -31,6 +31,7 @@ import { publishPost, publishStory } from "../../../../lib/social";
 import { refreshInsights } from "../../../../lib/socialInsights";
 import { accountOf, clipsLeft, isReel, runReel, type PostRow } from "../../../../lib/socialPublish";
 import { pushToPhones } from "../../../../lib/push";
+import { recordEvent } from "../../../../lib/events";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -97,6 +98,7 @@ export async function GET(req: Request): Promise<Response> {
       const step = await runReel(post, REEL_WAIT_MS, REEL_ASKS);
       results.push({ title: post.title, status: step.status, detail: "detail" in step ? step.detail : undefined });
       if (step.status === "published" && accountOf(post) === "clips") clipsOut++;
+      if (step.status === "published") await recordEvent({ kind: "post.published", title: `${post.title} went out on Instagram`, detail: "A reel", link: "/social", ref: `post:${post.id}` });
       continue;
     }
     const out = await publishPost(post.images ?? [], post.caption);
@@ -105,9 +107,11 @@ export async function GET(req: Request): Promise<Response> {
       // The story is an extra. A post that is out stays out whatever happens to its story.
       const story = await publishStory(post.id);
       if (story.story === "published") stories++;
+      await recordEvent({ kind: "post.published", title: `${post.title} went out on Instagram`, link: "/social", ref: `post:${post.id}` });
       results.push({ title: post.title, status: "published", story: story.story === "failed" ? `failed: ${story.error}` : story.story });
     } else {
       await db("PATCH", `social_posts?id=eq.${post.id}`, { status: "failed", error: out.error, updated_at: new Date().toISOString() });
+      await recordEvent({ kind: "post.failed", title: `${post.title} did not go out`, detail: out.error, link: "/social", ref: `post-failed:${post.id}:${new Date().toISOString().slice(0, 10)}` });
       results.push({ title: post.title, status: "failed", detail: out.error });
     }
   }
