@@ -76,6 +76,16 @@ interface HireDoc {
   employer_signature_at?: string | null;
 }
 
+/** What the database says when it refuses an answer or a signature, in words for the candidate. */
+const RESPOND_ERROR: Record<string, string> = {
+  not_found: "This link is not valid any more.",
+  already_responded: "This offer has already been answered.",
+  expired: "This offer has expired.",
+  name_mismatch: "Typed name doesn't match your name on the offer.",
+  offer_closed: "This offer is closed.",
+  already_signed: "This document is already signed.",
+};
+
 // ── Brand + doc-type presentation ─────────────────────────────
 
 const BRAND = {
@@ -190,62 +200,22 @@ export default function AcceptOfferPage() {
       try {
         const sb = getSupabase();
 
-        // Offer — two-pass with brand fallback.
-        // Signature fields (candidate_signature_name, _at, accepted_at,
-        // declined_at) are fetched so the print bundle and signed
-        // badge can render a real audit trail.
-        const baseCols =
-          "id, candidate_name, position_title, employer_legal_name, employer_signer_name, employer_signer_title, generated_body, status, offer_expires_at, start_date, candidate_signature_name, candidate_signature_at, accepted_at, declined_at, employer_signature_name, employer_signature_at";
-        let offerData: any = null;
-        const withBrand = await sb
-          .from("offer_letters")
-          .select(`${baseCols}, brand`)
-          .eq("acceptance_token", token)
-          .limit(1);
-        if (withBrand.error) {
-          const fallback = await sb
-            .from("offer_letters")
-            .select(baseCols)
-            .eq("acceptance_token", token)
-            .limit(1);
-          offerData = fallback.data?.[0];
-          if (fallback.error) setDbError(fallback.error.message);
-        } else {
-          offerData = withBrand.data?.[0];
-        }
-
+        // The offer and its documents come from two database functions that take the token and give back
+        // only this one offer's fields (offer_for_token, hire_documents_for_token). The page never reads
+        // the tables themselves, so a visitor without the token can read nothing.
+        const got = await sb.rpc("offer_for_token", { p_token: token });
         if (cancelled) return;
+        if (got.error) setDbError(got.error.message);
+        const offerData = (got.data ?? null) as OfferRow | null;
         if (!offerData) {
           setNotFound(true);
           setLoading(false);
           return;
         }
-        setOffer(offerData as OfferRow);
+        setOffer(offerData);
 
-        // Hire documents tied to this offer. Best-effort — if the
-        // table doesn't have the signature columns yet, fall back
-        // to the base columns.
-        let docsData: any[] = [];
-        const withSig = await sb
-          .from("hire_documents")
-          .select("id, offer_letter_id, doc_type, body, status, signed_name, signed_at, sign_order, employer_signature_name, employer_signature_at")
-          .eq("offer_letter_id", offerData.id)
-          .order("sign_order", { ascending: true });
-        if (withSig.error) {
-          const basic = await sb
-            .from("hire_documents")
-            .select("id, offer_letter_id, doc_type, body")
-            .eq("offer_letter_id", offerData.id);
-          docsData = (basic.data ?? []).map((d: any, i: number) => ({
-            ...d,
-            status: "pending_signature",
-            signed_name: null,
-            signed_at: null,
-            sign_order: i + 1,
-          }));
-        } else {
-          docsData = withSig.data ?? [];
-        }
+        const gotDocs = await sb.rpc("hire_documents_for_token", { p_token: token });
+        const docsData = ((gotDocs.data ?? []) as Omit<HireDoc, "offer_letter_id">[]).map((d) => ({ ...d, offer_letter_id: offerData.id }));
 
         if (!cancelled) setDocs(docsData as HireDoc[]);
       } catch (e) {
@@ -333,22 +303,15 @@ export default function AcceptOfferPage() {
     }
     setSubmitting(true);
     setStepError(null);
-    const patch: Record<string, unknown> =
-      outcome === "accepted"
-        ? {
-            status: "accepted",
-            accepted_at: new Date().toISOString(),
-            candidate_signature_name: signatureName.trim(),
-            candidate_signature_at: new Date().toISOString(),
-          }
-        : {
-            status: "declined",
-            declined_at: new Date().toISOString(),
-          };
-    const { error } = await getSupabase()
-      .from("offer_letters")
-      .update(patch)
-      .eq("acceptance_token", token);
+    // offer_respond() checks the token, the typed name and the expiry inside the database, and writes
+    // only the fields an answer may change.
+    const { data, error: failed } = await getSupabase().rpc("offer_respond", {
+      p_token: token,
+      p_action: outcome === "accepted" ? "accept" : "decline",
+      p_signature_name: outcome === "accepted" ? signatureName.trim() : null,
+    });
+    const answer = (data ?? null) as { ok?: boolean; error?: string } | null;
+    const error = failed ?? (answer?.ok ? null : { message: RESPOND_ERROR[answer?.error ?? ""] ?? "The answer was not recorded. Reload the page and try again." });
     setSubmitting(false);
     if (error) {
       setStepError(`Could not record ${outcome}: ${error.message}`);
@@ -368,14 +331,11 @@ export default function AcceptOfferPage() {
     setSubmitting(true);
     setStepError(null);
     const now = new Date().toISOString();
-    const { error } = await getSupabase()
-      .from("hire_documents")
-      .update({
-        status: "signed",
-        signed_name: signatureName.trim(),
-        signed_at: now,
-      })
-      .eq("id", doc.id);
+    // hire_document_sign() checks that the document belongs to this token's offer and that the typed name
+    // matches, inside the database.
+    const { data, error: failed } = await getSupabase().rpc("hire_document_sign", { p_token: token, p_document_id: doc.id, p_signature_name: signatureName.trim() });
+    const answer = (data ?? null) as { ok?: boolean; error?: string } | null;
+    const error = failed ?? (answer?.ok ? null : { message: RESPOND_ERROR[answer?.error ?? ""] ?? "The signature was not recorded. Reload the page and try again." });
     setSubmitting(false);
     if (error) {
       setStepError(`Could not record signature: ${error.message}`);
