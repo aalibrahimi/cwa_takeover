@@ -17,6 +17,25 @@ export interface WidgetRow {
   status?: WidgetStatus;
 }
 
+/** One stock a source holds, for a source that holds stocks. */
+export interface WidgetHolding {
+  symbol: string;
+  /** How many shares, all lots together. */
+  shares: number;
+  /** What was paid a share, averaged over the lots. */
+  entry: number;
+  /** The latest price a share, or null when the market source did not answer. */
+  price: number | null;
+  /** How far the price moved on its last trading day, in percent. */
+  dayPct: number | null;
+  /** How far the price is from what was paid, in percent. */
+  gainPct: number | null;
+  /** What the shares are worth at the latest price, or at what was paid when there is no price. */
+  value: number;
+  /** The last month of daily closes, oldest first. Empty when the market source did not answer. */
+  spark: number[];
+}
+
 /** What a source looks like right now. */
 export interface Widget {
   /** The tile's name: "Paperdesk", "Sites". */
@@ -32,6 +51,10 @@ export interface Widget {
   status: WidgetStatus;
   /** One sentence: what is wrong, or what it is waiting for. Empty when all is well. */
   note: string;
+  /** The stocks held, biggest first. Only a source that holds stocks sets it. */
+  holdings?: WidgetHolding[];
+  /** What the holdings gained or lost against what was paid, in dollars. Null when there are no prices. */
+  gain?: number | null;
 }
 
 /** An adapter: asks one source and gives back its widget. It never throws; a failure is a widget that says so. */
