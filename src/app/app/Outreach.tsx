@@ -3,7 +3,7 @@
  *
  * A lead to call is a row with its number as the thing to tap. Opening the row says what was found and takes
  * what happened on the call. A draft opens in place to be read, and can be dropped. Whether sending is on,
- * when it next goes, and why it stopped if it has, is one line at the top.
+ * when it next goes, and why it stopped if it has, is one line at the top, with the stop beside it.
  */
 
 "use client";
@@ -104,9 +104,14 @@ export function Outreach({ token }: { token: string }) {
       ) : (
         <p className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-1 text-sm text-neutral-400">
           <span>{data.auto ? `Drafts go out by themselves, ${data.cap} each weekday. Next ${next}.` : "Drafts wait for a yes on the desktop. Nothing goes out by itself."}</span>
-          <button type="button" disabled={busy} onClick={() => void act({ action: "auto", on: !data.auto })} className={quiet}>
-            {data.auto ? "Turn off" : "Send by themselves"}
-          </button>
+          <span className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+            <button type="button" disabled={busy} onClick={() => void act({ action: "auto", on: !data.auto })} className={quiet}>
+              {data.auto ? "Wait for a yes" : "Send by themselves"}
+            </button>
+            <button type="button" disabled={busy} onClick={() => void act({ action: "stop" })} className={`${quiet} text-white decoration-red-700`}>
+              Stop all sending
+            </button>
+          </span>
         </p>
       )}
 

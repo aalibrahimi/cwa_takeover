@@ -11,7 +11,8 @@
  *         "talked"   the lead moves to Talked.
  *         "lost"     the lead is not interested and leaves the list.
  *         "drop"     a draft is dropped before sending.
- *         "resume"   sending is allowed again after it stopped itself.
+ *         "stop"     sending is stopped by hand. Nothing goes out, said yes to or not, until "resume".
+ *         "resume"   sending is allowed again after it stopped itself or was stopped by hand.
  *         "auto"     { on } turns sending without a yes on each draft on or off.
  *
  * Auth: the phone app's sign-in, as `Authorization: Bearer <access token>`. Founders only.
@@ -20,7 +21,7 @@
  */
 
 import { appUser, FOUNDER_RANK } from "../../../../lib/appAuth";
-import { DAILY_CAP, nextSend, phoneOutreach, type PhoneRow } from "../../../../lib/outreach";
+import { DAILY_CAP, nextSend, phoneOutreach, stoppedByHand, type PhoneRow } from "../../../../lib/outreach";
 import { placeDetails } from "../../../../lib/places";
 import { db } from "../../stripe/shared";
 
@@ -34,12 +35,14 @@ const COLUMNS = "id,business,email,phone,website,stage,kind,lead_group,call_only
 /**
  * Lets a founder through, or says why not.
  * @param req The request.
+ * @param seen Called with the founder's name once they are let through.
  * @returns Nothing when the caller is a founder, otherwise the answer to send back.
  */
-async function refused(req: Request): Promise<Response | null> {
+async function refused(req: Request, seen?: (username: string) => void): Promise<Response | null> {
   const user = await appUser(req);
   if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
   if (user.rank < FOUNDER_RANK) return Response.json({ error: "Founders only." }, { status: 403 });
+  seen?.(user.username);
   return null;
 }
 
@@ -64,13 +67,17 @@ export async function GET(req: Request): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const no = await refused(req);
+  let who = "";
+  const no = await refused(req, (username) => (who = username));
   if (no) return no;
   const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; on?: boolean };
   const now = new Date();
   const day = now.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
   try {
-    if (body.action === "resume") await db("PATCH", "outreach_state?id=eq.1", { paused: null, updated_at: now.toISOString() });
+    if (body.action === "stop") {
+      // A reason already there is kept: it says why sending stopped itself, which is worth more than who pressed stop after.
+      await db("PATCH", "outreach_state?id=eq.1&or=(paused.is.null,paused.eq.)", { paused: stoppedByHand(who, now), updated_at: now.toISOString() });
+    } else if (body.action === "resume") await db("PATCH", "outreach_state?id=eq.1", { paused: null, updated_at: now.toISOString() });
     else if (body.action === "auto" && typeof body.on === "boolean") await db("PATCH", "outreach_state?id=eq.1", { auto: body.on, updated_at: now.toISOString() });
     else if (body.id && /^[0-9a-f-]{36}$/i.test(body.id) && ["called", "talked", "lost", "drop"].includes(body.action ?? "")) {
       const lead = (await db<{ notes: string | null }>("GET", `leads?select=notes&id=eq.${body.id}`))[0];

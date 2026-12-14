@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { byUrgency, chatTitle, type Task } from "../src/app/app/data";
-import { nextSend, phoneOutreach, type PhoneRow } from "../src/lib/outreach";
+import { nextSend, phoneOutreach, stoppedByHand, type PhoneRow } from "../src/lib/outreach";
 
 /**
  * A task with only what ordering reads.
@@ -73,5 +73,10 @@ describe("outreach on the phone", () => {
   it("the next send is the next weekday at 17:30 UTC", () => {
     expect(nextSend(new Date("2026-12-12T13:00:00Z")).toISOString()).toBe("2026-12-14T17:30:00.000Z");
     expect(nextSend(new Date("2026-12-14T17:30:00Z")).toISOString()).toBe("2026-12-15T17:30:00.000Z");
+  });
+  it("a stop by hand says who and on which day in California, and still reads without a name", () => {
+    // 06:00 UTC on Tuesday is still Monday evening for Ali.
+    expect(stoppedByHand(" Ali ", new Date("2026-12-15T06:00:00Z"))).toBe("Ali stopped it from the phone on Monday, Dec 14. Nothing goes out until sending is allowed again.");
+    expect(stoppedByHand("", now)).toStartWith("A founder stopped it from the phone on Monday, Dec 14.");
   });
 });

@@ -132,6 +132,17 @@ export interface PhoneListing {
 export const HELD = "Held, not sent:";
 
 /**
+ * What is written down when a founder stops sending by hand from the phone. It is kept as the reason, so the
+ * phone and the desktop both say who stopped it and when.
+ * @param who The founder's name as the app knows it, or empty.
+ * @param now The current time.
+ */
+export function stoppedByHand(who: string, now: Date): string {
+  const day = now.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
+  return `${who.trim() || "A founder"} stopped it from the phone on ${day}. Nothing goes out until sending is allowed again.`;
+}
+
+/**
  * When the website next sends: 17:30 UTC on a weekday.
  * @param now The current time.
  */
