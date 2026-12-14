@@ -50,6 +50,8 @@ export interface Expense {
   cadence: "monthly" | "yearly";
   /** What was bought, when the receipt says ("Pro", "codewithali.com"). */
   what: string | null;
+  /** The last four digits of the card it was paid with, when the receipt says. Never more than four. */
+  cardLast4: string | null;
 }
 
 /** A payment the database already holds, as much of it as the rules need. */
@@ -108,6 +110,28 @@ function whatFor(vendor: string, text: string): string | null {
 }
 
 /**
+ * The last four digits of the card a receipt says it was paid with, or null when it names none. Only the
+ * wordings receipts use for a card are read ("Paid on December 10, 2026 with Visa - 4242", "Payment method:
+ * Visa - 4242", "card ending in 4242"), and only ever four digits: a longer run of digits is not a last four
+ * and is left alone, so a whole card number can never be kept.
+ * @param text The receipt's plain text.
+ */
+export function cardLast4(text: string): string | null {
+  const flat = text.replace(/\s+/g, " ");
+  const four = "(?<!\\d)(\\d{4})(?!\\d)";
+  const mark = "[-\u2013\u2014\u2022\u00b7*.]";
+  for (const wording of [
+    new RegExp(`Paid on [A-Za-z]+ \\d{1,2}, \\d{4} with (?:[A-Za-z]+ ){0,2}${mark} ?${four}`, "i"),
+    new RegExp(`Payment method:? (?:[A-Za-z]+ ){0,2}(?:${mark} ?)+${four}`, "i"),
+    new RegExp(`card ending (?:in |with )?${four}`, "i"),
+  ]) {
+    const m = flat.match(wording);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/**
  * Reads one email as an expense. Null when the sender is not on the list, or no amount can be found: a
  * receipt that cannot be read is left out, never guessed.
  * @param mail The email.
@@ -117,7 +141,7 @@ export function readReceipt(mail: ReceiptMail): Expense | null {
   if (!who) return null;
   const amountCents = amountPaid(mail.body);
   if (amountCents === null) return null;
-  return { mailId: mail.id, vendor: who.vendor, amountCents, paidOn: mail.date.slice(0, 10), cadence: who.cadence, what: whatFor(who.vendor, mail.body) };
+  return { mailId: mail.id, vendor: who.vendor, amountCents, paidOn: mail.date.slice(0, 10), cadence: who.cadence, what: whatFor(who.vendor, mail.body), cardLast4: cardLast4(mail.body) };
 }
 
 /** A day in milliseconds. */

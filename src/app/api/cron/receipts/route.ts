@@ -14,7 +14,8 @@
  * Query: ?dry=1 lists what would be stored and changes nothing.
  * Responses: 200 { added, unread }, 200 { waiting } when the Gmail address is not set, 401 without the
  *            secret, 502 when Gmail or the database refuses.
- * Needs in the database: migrations/expenses_01.sql (in the desktop repo).
+ * Needs in the database: migrations/expenses_01.sql and expenses_02_card.sql (in the desktop repo). Of a card,
+ * only the last four digits a receipt prints are stored.
  * Env: CRON_SECRET, SUPABASE_URL, SUPABASE_SERVICE_ROLE, and the three leads-send already uses:
  *      OUTREACH_GMAIL_URL (the B2B site's address), OUTREACH_SENDER_SUPA_ID (whose Gmail is read),
  *      OUTREACH_COMPANY_NAME.
@@ -67,7 +68,7 @@ export async function GET(req: Request): Promise<Response> {
     const added: string[] = [];
     for (const e of add) {
       try {
-        await db("POST", "business_expenses", { vendor: e.vendor, amount_cents: e.amountCents, currency: "usd", paid_on: e.paidOn, cadence: e.cadence, what: e.what, source: "gmail", mail_id: e.mailId });
+        await db("POST", "business_expenses", { vendor: e.vendor, amount_cents: e.amountCents, currency: "usd", paid_on: e.paidOn, cadence: e.cadence, what: e.what, source: "gmail", mail_id: e.mailId, card_last4: e.cardLast4 });
       } catch (err) {
         // The same email stored by another run in the meantime: the table refuses a second copy. Anything else stops the run.
         if (err instanceof Error && /duplicate|unique/i.test(err.message)) continue;

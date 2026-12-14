@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { amountPaid, billingSender, dollars, newExpenses, readReceipt, readSince, type KnownExpense, type ReceiptMail } from "../src/lib/receipts";
+import { amountPaid, billingSender, cardLast4, dollars, newExpenses, readReceipt, readSince, type KnownExpense, type ReceiptMail } from "../src/lib/receipts";
 
 // The wording below is how each service really writes its receipt, shortened.
 const VERCEL = "Vercel Inc. Receipt from Vercel Inc. $20.00 Paid on December 10, 2026 Receipt #0000-0000 Dec 7, 2026 to Jan 6, 2027 Pro Qty 1 $20.00 Total $20.00 Amount paid $20.00 Download receipt";
@@ -22,8 +22,18 @@ describe("reading a receipt", () => {
     expect([VERCEL, SUPABASE, ELEVEN, PLAID, HOSTINGER].map(amountPaid)).toEqual([2000, 5371, 2200, 165, 2019]);
     expect(amountPaid("Thank you for being a customer.")).toBeNull();
   });
+  test("the card is read by its last four only, and only from the wording a receipt uses for a card", () => {
+    // The digits here are made up.
+    expect(cardLast4("Receipt from Vercel Inc. $20.00 Paid on December 10, 2026 with - 4242 Receipt #0000-0000")).toBe("4242");
+    expect(cardLast4("Payment method: Visa - 4242")).toBe("4242");
+    expect(cardLast4("charged to your card ending in 1881.")).toBe("1881");
+    expect(cardLast4(VERCEL)).toBeNull();
+    expect(cardLast4(HOSTINGER)).toBeNull();
+    expect(cardLast4("Paid on December 10, 2026 with - 4242424242424242")).toBeNull();
+    expect(readReceipt(mail({ body: VERCEL.replace("Paid on December 10, 2026", "Paid on December 10, 2026 with - 4242") }))?.cardLast4).toBe("4242");
+  });
   test("a receipt becomes one payment, dated the day it arrived", () => {
-    expect(readReceipt(mail({}))).toEqual({ mailId: "m1", vendor: "Vercel", amountCents: 2000, paidOn: "2027-01-11", cadence: "monthly", what: "Pro" });
+    expect(readReceipt(mail({}))).toEqual({ mailId: "m1", vendor: "Vercel", amountCents: 2000, paidOn: "2027-01-11", cadence: "monthly", what: "Pro", cardLast4: null });
     expect(readReceipt(mail({ sender: "Team <team@info.hostinger.com>", subject: "Your renewal is confirmed", body: HOSTINGER }))?.what).toBe("codewithali.com");
   });
 });
