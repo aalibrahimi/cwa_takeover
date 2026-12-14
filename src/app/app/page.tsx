@@ -3,7 +3,7 @@
  *
  * A web app for the two founders, made to be added to the iPhone home screen. Sign in with your email and
  * PIN, then:
- *   Dashboard   four figures, what needs you, your tasks, unpaid invoices, hours and the latest updates.
+ *   Dashboard   the clock, four figures, what needs you, your tasks, unpaid invoices, hours and the latest updates.
  *   Outreach    who to call, the drafts waiting, what went out today, and the switch for sending.
  *   Tasks       yours or everyone's. Tick one off, or give one to someone.
  *   Clients     each client with what they owe, what they paid, time this month and what is not billed yet.
@@ -15,8 +15,8 @@
  * down the left and the page uses the full width.
  *
  * It talks to the same Supabase project as the desktop app, with the public key, so what a person can see is
- * decided by row-level security there. The app is limited to the CEO and COO for now. It can tick off and add
- * tasks and send chat messages; it cannot raise an invoice, edit hours or change a setting.
+ * decided by row-level security there. The app is limited to the CEO and COO for now. It can clock you in and
+ * out, tick off and add tasks and send chat messages; it cannot raise an invoice, edit hours or change a setting.
  */
 
 "use client";
@@ -84,7 +84,7 @@ export default function PhoneApp() {
         const rows = ((data ?? []) as Record<string, unknown>[]).sort((a, b) => Number(b.role_rank ?? 0) - Number(a.role_rank ?? 0));
         const top = rows[0];
         setWhy(error ? `The employee record could not be read: ${error.message}` : !top ? `No employee record is linked to ${email ?? "this sign-in"} in this database.` : `Signed in as ${String(top.username ?? email)}, role ${String(top.role ?? "none")}, rank ${Number(top.role_rank ?? 0)}.`);
-        setMe(top ? { username: String(top.username ?? ""), role: String(top.role ?? ""), rank: Number(top.role_rank ?? 0), avatar: String(top.avatar ?? top.avatarURL ?? "") } : null);
+        setMe(top ? { id: userId, username: String(top.username ?? ""), role: String(top.role ?? ""), rank: Number(top.role_rank ?? 0), avatar: String(top.avatar ?? top.avatarURL ?? "") } : null);
       });
     // Keyed on the person, not the session object, so an hourly token refresh does not read it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps

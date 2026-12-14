@@ -3,7 +3,7 @@
 A web app at `/app` for the two founders, made to be added to the iPhone home screen. It also works in a
 browser tab on a computer, where it uses the full width. Sign in with your email and PIN.
 
-- **Dashboard**: what is owed, what was paid this month, the wallet, your open tasks, what needs you, unpaid
+- **Dashboard**: the clock (how long you have been on it today, and one button to clock in or out), what is owed, what was paid this month, the wallet, your open tasks, what needs you, unpaid
   invoices, the hours of the last two weeks and the latest updates.
 - **Tasks**: yours or everyone's. Tick one off, or give one to someone.
 - **Clients**: each client with what they owe, what they paid, time this month, what is not billed yet and
@@ -15,7 +15,7 @@ browser tab on a computer, where it uses the full width. Sign in with your email
 
 On a phone the sections are behind the menu button at the top left.
 
-It is limited to the CEO and COO. It can tick off and add tasks and send chat messages. It cannot raise an
+It is limited to the CEO and COO. It can clock you in and out, tick off and add tasks and send chat messages. It cannot raise an
 invoice, edit hours or change a setting: that stays on the desktop.
 
 The wallet and the Stripe figures come from `GET /api/app/money`, which reads Stripe with the site's own

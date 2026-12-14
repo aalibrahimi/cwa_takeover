@@ -1,5 +1,5 @@
 /**
- * The dashboard: the first thing the app shows. Four figures, what needs a founder today, their tasks, the
+ * The dashboard: the first thing the app shows. The clock, four figures, what needs a founder today, their tasks, the
  * invoices still unpaid, the hours of the last two weeks and the latest updates. Every row goes to the place
  * that has the rest.
  */
@@ -9,6 +9,7 @@
 import { useMemo } from "react";
 import { Card, Empty, Glyph, Quiet, Stat, daysAgo, hours, label, localDay, money, when } from "./kit";
 import { amount, byUrgency, daysCovered, dueAt, isMine, madeAt, placeOf, sumsFor, type Data, type Me } from "./data";
+import { ClockCard } from "./Clock";
 import { TaskRow } from "./Tasks";
 import { updateGlyph } from "./Updates";
 import type { View } from "./page";
@@ -73,6 +74,7 @@ export function Dashboard({ me, data, go }: { me: Me; data: Data; go: (view: Vie
 
   return (
     <div className="grid grid-cols-2 gap-3 p-3 lg:grid-cols-12 lg:gap-4 lg:p-6">
+      <ClockCard me={me} className="col-span-2 lg:col-span-12" />
       <div className="col-span-2 grid grid-cols-2 gap-3 lg:col-span-12 lg:grid-cols-4 lg:gap-4">
         <Stat name="Owed to you" value={owed} format={money} tone={owed > 0 ? "warn" : "quiet"} sub={unpaid.length ? `${unpaid.length} unpaid ${unpaid.length === 1 ? "invoice" : "invoices"}` : "Nothing unpaid"} onClick={() => go("money")} />
         <Stat name="Paid this month" value={paidThisMonth} format={money} sub="From invoices marked paid" onClick={() => go("money")} />

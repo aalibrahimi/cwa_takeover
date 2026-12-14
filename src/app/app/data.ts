@@ -8,6 +8,8 @@ import { getAppSupabase } from "@/lib/appSupabase";
 import { localDay } from "./kit";
 
 export interface Me {
+  /** The person's sign-in id, which their shifts are kept under. */
+  id: string;
   username: string;
   role: string;
   rank: number;
