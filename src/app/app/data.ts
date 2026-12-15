@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getAppSupabase } from "@/lib/appSupabase";
+import { overnightOf, type ClaudeDid, type JobRun, type Overnight } from "@/lib/overnight";
 import { localDay } from "./kit";
 
 export interface Me {
@@ -95,6 +96,8 @@ export interface Data {
   /** Every client's projects. Empty until the projects table exists. */
   projects: Project[];
   updates: Update[];
+  /** What ran by itself in the last 24 hours: the scheduled jobs and what Claude finished. */
+  overnight: Overnight;
   /** Null until Stripe has answered. */
   wallet: Wallet | null;
   /** What could not be read, in plain words. Empty when everything loaded. */
@@ -229,12 +232,13 @@ export function sumsFor(client: Client, invoices: Invoice[], entries: Entry[]): 
  */
 export function useData(token: string): Data {
   const supabase = getAppSupabase();
-  const [state, setState] = useState<Omit<Data, "reload" | "wallet">>({ clients: [], invoices: [], entries: [], tasks: [], projects: [], updates: [], problems: [], loading: true });
+  const [state, setState] = useState<Omit<Data, "reload" | "wallet">>({ clients: [], invoices: [], entries: [], tasks: [], projects: [], updates: [], overnight: { failed: [], ran: [], claude: [] }, problems: [], loading: true });
   const [wallet, setWallet] = useState<Wallet | null>(null);
 
   const reload = useCallback(() => {
     const since = new Date();
     since.setDate(since.getDate() - 92);
+    const dayAgo = new Date(Date.now() - 24 * 3_600_000);
     void Promise.all([
       supabase.from("client_accounts").select("*").order("name"),
       supabase.from("invoices").select("*"),
@@ -243,7 +247,9 @@ export function useData(token: string): Data {
       supabase.from("cwa_todos").select("*").order("created_at", { ascending: false }).limit(300),
       supabase.from("notifications").select("id, created_at, kind, title, body").order("created_at", { ascending: false }).limit(80),
       supabase.from("client_projects").select("id, client_id, name, status"),
-    ]).then(([clients, invoices, entries, tasks, updates, projects]) => {
+      supabase.from("job_runs").select("job, ok, summary, ran_at").gte("ran_at", dayAgo.toISOString()).order("ran_at", { ascending: false }).limit(1000),
+      supabase.from("claude_notes").select("title, at").eq("kind", "did").gte("at", dayAgo.toISOString()).order("at", { ascending: false }).limit(50),
+    ]).then(([clients, invoices, entries, tasks, updates, projects, runs, notes]) => {
       const problems: string[] = [];
       /**
        * Notes a read that failed, in plain words.
@@ -258,6 +264,8 @@ export function useData(token: string): Data {
       note("Hours", entries.error);
       note("Tasks", tasks.error);
       note("Updates", updates.error);
+      note("The jobs that ran", runs.error);
+      note("Claude's finished work", notes.error);
       setState({
         clients: (clients.data ?? []) as Client[],
         invoices: (invoices.data ?? []) as Invoice[],
@@ -267,6 +275,8 @@ export function useData(token: string): Data {
         // A missing projects table is not a problem to report: there are simply no projects yet.
         projects: (projects.data ?? []) as Project[],
         updates: (updates.data ?? []) as Update[],
+        // A read that failed here leaves the card saying nothing was recorded, and is named with the others.
+        overnight: overnightOf((runs.data ?? []) as JobRun[], (notes.data ?? []) as ClaudeDid[], dayAgo),
         problems,
         loading: false,
       });

@@ -6,8 +6,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Card, Empty, Glyph, label, when, type GlyphName } from "./kit";
+import { Card, CountUp, Empty, Glyph, label, when, type GlyphName } from "./kit";
 import type { Data } from "./data";
+import { type Overnight } from "@/lib/overnight";
 
 /**
  * The glyph and colour for a kind of update.
@@ -124,6 +125,93 @@ export function PushSwitch({ token }: { token: string }) {
 }
 
 /**
+ * What ran by itself in the last 24 hours, which is where the morning push lands. The count leads, a job that
+ * failed is always in sight, and the rest (the jobs that ran fine and what Claude finished) opens in place.
+ * @param o The last day, in order.
+ */
+export function OvernightCard({ o }: { o: Overnight }) {
+  const [open, setOpen] = useState(false);
+  const jobs = o.failed.length + o.ran.length;
+  const rest = o.ran.length + o.claude.length;
+  /**
+   * A count with its noun: "1 job", "2 jobs".
+   * @param n How many.
+   * @param word The noun for one.
+   */
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const said = [
+    jobs === 0 ? "No job has recorded a run." : o.failed.length ? `${count(o.failed.length, "job")} failed.` : "None failed.",
+    o.claude.length ? `Claude finished ${count(o.claude.length, "thing")}.` : "",
+  ].filter(Boolean).join(" ");
+  return (
+    <Card flush title="Ran by itself · last 24 hours">
+      <div className="flex items-end gap-3 px-4 pb-3 pt-4">
+        <p className="text-4xl font-semibold leading-none tracking-tight text-white">
+          <CountUp value={jobs} />
+        </p>
+        <p className="min-w-0 pb-0.5 text-sm leading-snug text-neutral-300">
+          <span className="block text-white">{jobs === 1 ? "job ran" : "jobs ran"}</span>
+          {said}
+        </p>
+      </div>
+      {o.failed.length > 0 && (
+        <ul className="border-t border-neutral-900">
+          {o.failed.map((j) => (
+            <li key={j.job} className="flex items-start gap-3 border-l-2 border-red-600 px-4 py-3">
+              <Glyph name="alert" className="mt-0.5 text-red-500" />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-3">
+                  <span className="text-[15px] leading-snug text-white">{j.name} failed</span>
+                  <span className="shrink-0 text-xs text-neutral-500">{when(j.at)}</span>
+                </span>
+                {j.said && <span className="mt-0.5 block break-words text-sm leading-snug text-neutral-300">{j.said}</span>}
+                {j.recovered && <span className="mt-0.5 block text-sm leading-snug text-neutral-400">It has run fine since.</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rest > 0 && (
+        <>
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between gap-3 border-t border-neutral-900 px-4 py-3 text-left text-sm text-neutral-300 hover:text-white">
+            <span>{open ? "Hide them" : [o.ran.length ? `${o.ran.length} ran fine` : "", o.claude.length ? `${o.claude.length} finished by Claude` : ""].filter(Boolean).join(", ")}</span>
+            <Glyph name="caret" className={`transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+          {open && (
+            <ul className="max-h-80 divide-y divide-neutral-900 overflow-y-auto border-t border-neutral-900">
+              {o.claude.map((c) => (
+                <li key={`${c.at}-${c.title}`} className="flex items-start gap-3 px-4 py-3">
+                  <Glyph name="check" className="mt-0.5 text-white" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className={label}>Claude</span>
+                      <span className="shrink-0 text-xs text-neutral-500">{when(c.at)}</span>
+                    </span>
+                    <span className="mt-1 block text-[15px] leading-snug text-white">{c.title}</span>
+                  </span>
+                </li>
+              ))}
+              {o.ran.map((j) => (
+                <li key={j.job} className="flex items-start gap-3 px-4 py-3">
+                  <Glyph name="repeat" className="mt-0.5 text-neutral-400" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className="text-[15px] leading-snug text-white">{j.name}</span>
+                      <span className="shrink-0 text-xs text-neutral-500">{j.runs > 1 ? `${j.runs} times, last ${when(j.at)}` : when(j.at)}</span>
+                    </span>
+                    {j.said && <span className="mt-0.5 block break-words text-sm leading-snug text-neutral-300">{j.said}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+/**
  * The Updates section.
  * @param data Everything read from the database.
  * @param token The signed-in person's access token, for the notifications switch.
@@ -135,6 +223,7 @@ export function Updates({ data, token }: { data: Data; token: string }) {
   return (
     <div className="grid gap-3 p-3 lg:grid-cols-12 lg:items-start lg:gap-4 lg:p-6">
       <div className="flex flex-col gap-3 lg:col-span-4 lg:gap-4">
+        <OvernightCard o={data.overnight} />
         <Card title="This device">
           <PushSwitch token={token} />
         </Card>
@@ -146,6 +235,7 @@ export function Updates({ data, token }: { data: Data; token: string }) {
             <li>A new client.</li>
             <li>A chat message, in General or sent to you.</li>
             <li>The Friday summary.</li>
+            <li>Each morning, one push: what is due, and what ran or failed overnight.</li>
           </ul>
         </Card>
       </div>
