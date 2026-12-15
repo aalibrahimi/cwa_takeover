@@ -1,5 +1,6 @@
 /**
- * The dashboard: the first thing the app shows. The clock, four figures, what needs a founder today, their tasks, the
+ * The dashboard: the first thing the app shows. The clock, four figures, what waits on a yes (Approvals.tsx, drawn
+ * only when something waits), what needs a founder today, their tasks, the
  * invoices still unpaid, the hours of the last two weeks and the latest updates. Every row goes to the place
  * that has the rest.
  */
@@ -10,6 +11,7 @@ import { useMemo } from "react";
 import { Card, Empty, Glyph, Quiet, Stat, daysAgo, hours, label, localDay, money, when } from "./kit";
 import { amount, byUrgency, daysCovered, dueAt, isMine, madeAt, placeOf, sumsFor, type Data, type Me } from "./data";
 import { cameIn, payerOf, totalOf, unpaidInvoices } from "./moneyRules";
+import { ApprovalsCard } from "./Approvals";
 import { ClockCard } from "./Clock";
 import { AddTask, TaskRow } from "./Tasks";
 import { updateGlyph } from "./Updates";
@@ -82,6 +84,8 @@ export function Dashboard({ me, data, go }: { me: Me; data: Data; go: (view: Vie
         <Stat name="Wallet" value={wallet?.connected ? (wallet.availableCents ?? 0) / 100 : null} format={money} sub={!wallet ? "Asking Stripe" : wallet.connected ? `${money((wallet.pendingCents ?? 0) / 100)} on its way` : (wallet.error ?? "Stripe is not connected on the site")} onClick={() => go("money")} />
         <Stat name="Your open tasks" value={mine.length} sub={dueNow.length ? `${dueNow.length} due or late` : "None due today"} tone={dueNow.length ? "warn" : undefined} onClick={() => go("tasks")} />
       </div>
+
+      <ApprovalsCard go={go} className="col-span-2 lg:col-span-12" />
 
       <Card title="Needs you" flush className="col-span-2 lg:col-span-7">
         {needs.length === 0 ? (

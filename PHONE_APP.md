@@ -4,7 +4,10 @@ A web app at `/app` for the two founders, made to be added to the iPhone home sc
 browser tab on a computer, where it uses the full width. Sign in with your email and PIN.
 
 - **Dashboard**: the clock (how long you have been on it today, and one button to clock in or out), what is owed, what was paid this month, the wallet, your open tasks, what needs you, unpaid
-  invoices, the hours of the last two weeks and the latest updates.
+  invoices, the hours of the last two weeks and the latest updates. When something waits on a yes, a card
+  says how many and from where: the steps Claude waits on are ticked there with one tap (a second tap puts
+  one back), emails are one tap from Outreach, and keys and posts are read there and answered on the desktop.
+  It uses the desktop inbox's rules (`src/lib/approvals.ts`), so the two counts agree.
 - **Tasks**: yours or everyone's. Tick one off with a tap, and the tick shows at once. A new task is a title
   and Add, from Tasks or from the Dashboard's own task card. Under the line are four small buttons: who it is
   for and what it is for, which keep their last choice on that phone, and its priority and its day, which are
@@ -19,7 +22,7 @@ browser tab on a computer, where it uses the full width. Sign in with your email
 
 On a phone the sections are behind the menu button at the top left.
 
-It is limited to the CEO and COO. It can clock you in and out, tick off and add tasks and send chat messages. It cannot raise an
+It is limited to the CEO and COO. It can clock you in and out, tick off and add tasks, tick off what Claude waits on and send chat messages. It cannot raise an
 invoice, edit hours or change a setting: that stays on the desktop.
 
 The wallet and the Stripe figures come from `GET /api/app/money`, which reads Stripe with the site's own

@@ -3,7 +3,7 @@
  *
  * A web app for the two founders, made to be added to the iPhone home screen. Sign in with your email and
  * PIN, then:
- *   Dashboard   the clock, four figures, what needs you, your tasks, unpaid invoices, hours and the latest updates.
+ *   Dashboard   the clock, four figures, what waits on a yes, what needs you, your tasks, unpaid invoices, hours and the latest updates.
  *   Outreach    who to call, the drafts waiting, what went out today, and the switch for sending.
  *   Tasks       yours or everyone's. Tick one off, or give one to someone.
  *   Clients     each client with what they owe, what they paid, time this month and what is not billed yet.
@@ -16,7 +16,7 @@
  *
  * It talks to the same Supabase project as the desktop app, with the public key, so what a person can see is
  * decided by row-level security there. The app is limited to the CEO and COO for now. It can clock you in and
- * out, tick off and add tasks and send chat messages; it cannot raise an invoice, edit hours or change a setting.
+ * out, tick off and add tasks, tick off what Claude waits on and send chat messages; it cannot raise an invoice, edit hours or change a setting.
  */
 
 "use client";
