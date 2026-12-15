@@ -9,6 +9,7 @@
 import { useMemo } from "react";
 import { Card, Empty, Glyph, Quiet, Stat, daysAgo, hours, label, localDay, money, when } from "./kit";
 import { amount, byUrgency, daysCovered, dueAt, isMine, madeAt, placeOf, sumsFor, type Data, type Me } from "./data";
+import { cameIn, payerOf, totalOf, unpaidInvoices } from "./moneyRules";
 import { ClockCard } from "./Clock";
 import { TaskRow } from "./Tasks";
 import { updateGlyph } from "./Updates";
@@ -25,10 +26,10 @@ const LATE_AFTER_DAYS = 14;
  */
 export function Dashboard({ me, data, go }: { me: Me; data: Data; go: (view: View) => void }) {
   const { clients, invoices, entries, tasks, updates, wallet } = data;
-  const unpaid = useMemo(() => invoices.filter((i) => i.status !== "paid" && i.client_account_id).sort((a, b) => (madeAt(a)?.getTime() ?? 0) - (madeAt(b)?.getTime() ?? 0)), [invoices]);
-  const owed = unpaid.reduce((a, i) => a + amount(i), 0);
-  const month = localDay(new Date()).slice(0, 7);
-  const paidThisMonth = invoices.filter((i) => i.status === "paid" && (i.paid_at ?? "").startsWith(month)).reduce((a, i) => a + amount(i), 0);
+  // The same two rules the Money page reads, so its figures and these agree.
+  const unpaid = useMemo(() => unpaidInvoices(invoices), [invoices]);
+  const owed = totalOf(unpaid);
+  const paidThisMonth = useMemo(() => cameIn(invoices).total, [invoices]);
   const mine = useMemo(() => tasks.filter((t) => t.status !== "done" && isMine(t, me.username)).sort(byUrgency), [tasks, me.username]);
   const endOfToday = new Date(new Date().setHours(23, 59, 59, 999));
   const dueNow = mine.filter((t) => {
@@ -42,7 +43,7 @@ export function Dashboard({ me, data, go }: { me: Me; data: Data; go: (view: Vie
     for (const u of updates.filter((x) => x.kind === "billing_failed" && daysAgo(x.created_at) < 7).slice(0, 2)) out.push({ key: u.id, glyph: "alert", text: u.title, to: "updates" });
     for (const i of unpaid) {
       const made = madeAt(i);
-      if (made && daysAgo(made) >= LATE_AFTER_DAYS) out.push({ key: `inv-${i.invoice_id}`, glyph: "clock", text: `Invoice #${i.invoice_id} to ${i.client_name ?? "a client"} has been unpaid for ${daysAgo(made)} days: ${money(amount(i))}`, to: "money" });
+      if (made && daysAgo(made) >= LATE_AFTER_DAYS) out.push({ key: `inv-${i.invoice_id}`, glyph: "clock", text: `Invoice #${i.invoice_id} to ${payerOf(i, clients)} has been unpaid for ${daysAgo(made)} days: ${money(amount(i))}`, to: "money" });
     }
     for (const c of clients) {
       const s = sumsFor(c, invoices, entries);
@@ -110,7 +111,7 @@ export function Dashboard({ me, data, go }: { me: Me; data: Data; go: (view: Vie
               return (
                 <li key={i.invoice_id} className="flex items-center gap-3 px-4 py-3">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-white">{i.client_name ?? "Client"}</span>
+                    <span className="block truncate text-sm text-white">{payerOf(i, clients)}</span>
                     <span className="block text-xs text-neutral-500">
                       #{i.invoice_id}
                       {made ? ` · ${daysAgo(made) === 0 ? "today" : `${daysAgo(made)} d ago`}` : ""}

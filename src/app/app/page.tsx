@@ -7,7 +7,7 @@
  *   Outreach    who to call, the drafts waiting, what went out today, and the switch for sending.
  *   Tasks       yours or everyone's. Tick one off, or give one to someone.
  *   Clients     each client with what they owe, what they paid, time this month and what is not billed yet.
- *   Money       the wallet (Stripe balance), this month against last, unpaid and paid invoices, payouts.
+ *   Money       what is owed and what came in this month, then the wallet (Stripe balance) and payouts.
  *   Chat        the General channel and your direct messages.
  *   Updates     everything you were told about, and the switch for notifications on this device.
  *

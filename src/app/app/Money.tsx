@@ -1,13 +1,14 @@
 /**
- * Money: the wallet (what is in the Stripe balance), what came in this month against last, the invoices still
- * unpaid, the latest card payments and the latest payouts to the bank.
+ * Money: the two answers first (what is owed and by whom, what came in from invoices this month against last),
+ * then the wallet (what is in the Stripe balance), card payments through Stripe and payouts to the bank.
  */
 
 "use client";
 
-import { useMemo } from "react";
-import { Card, Empty, Glyph, Stat, daysAgo, label, localDay, money, when } from "./kit";
-import { amount, madeAt, type Data } from "./data";
+import { useMemo, type ReactNode } from "react";
+import { Card, CountUp, Empty, Glyph, label, money, when } from "./kit";
+import { amount, madeAt, type Data, type Invoice } from "./data";
+import { cameIn, cameInLine, daysBetween, owedLine, paidAt, payerOf, totalOf, unpaidInvoices } from "./moneyRules";
 
 /**
  * Cents as dollars and cents, "$1,625.00".
@@ -20,13 +21,14 @@ const exact = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { min
  * @param data Everything read from the database and Stripe.
  */
 export function Money({ data }: { data: Data }) {
-  const { invoices, wallet } = data;
-  // Only invoices raised to a client count as owed, as on the Dashboard. The old ones with no client behind them were tests and are left out.
-  const unpaid = useMemo(() => invoices.filter((i) => i.status !== "paid" && i.client_account_id).sort((a, b) => (madeAt(a)?.getTime() ?? 0) - (madeAt(b)?.getTime() ?? 0)), [invoices]);
-  const paid = useMemo(() => invoices.filter((i) => i.status === "paid").sort((a, b) => (b.paid_at ?? "").localeCompare(a.paid_at ?? "")), [invoices]);
-  const owed = unpaid.reduce((a, i) => a + amount(i), 0);
-  const month = localDay(new Date()).slice(0, 7);
-  const paidThisMonth = paid.filter((i) => (i.paid_at ?? "").startsWith(month)).reduce((a, i) => a + amount(i), 0);
+  const { invoices, clients, wallet } = data;
+  // The same two rules the Dashboard reads, so its figures and these agree.
+  const unpaid = useMemo(() => unpaidInvoices(invoices), [invoices]);
+  const came = useMemo(() => cameIn(invoices), [invoices]);
+  const owed = totalOf(unpaid);
+  const now = new Date();
+  // With nothing paid yet this month, last month's payments are listed under its name, so the tile is never an empty box.
+  const listed = came.rows.length ? came.rows : came.lastRows;
   const on = wallet?.connected === true;
   const thisMonth = (wallet?.monthCents ?? 0) / 100;
   const lastMonth = (wallet?.lastMonthCents ?? 0) / 100;
@@ -34,6 +36,45 @@ export function Money({ data }: { data: Data }) {
 
   return (
     <div className="grid grid-cols-2 gap-3 p-3 lg:grid-cols-12 lg:gap-4 lg:p-6">
+      <Answer name="Owed to you" value={owed} tone={owed > 0 ? "text-amber-400" : "text-neutral-400"} line={owedLine(unpaid, clients, now)}>
+        {unpaid.length > 0 && (
+          <ul className="divide-y divide-neutral-900">
+            {unpaid.map((i) => {
+              const made = madeAt(i);
+              const days = made ? daysBetween(made, now) : null;
+              return (
+                <li key={i.invoice_id} className="flex items-center gap-3 px-4 py-3">
+                  <Glyph name="clock" className="text-amber-400" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm text-white">{payerOf(i, clients)}</span>
+                    <span className="block truncate text-xs text-neutral-400">
+                      #{i.invoice_id}
+                      {days === null ? "" : ` · sent ${days === 0 ? "today" : `${days} d ago`}`}
+                      {i.reminder_count ? ` · reminded ${i.reminder_count}x` : " · not reminded yet"}
+                    </span>
+                  </span>
+                  <span className="text-sm tabular-nums text-white">{money(amount(i))}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Answer>
+
+      <Answer name={`Came in, ${came.monthName}`} value={came.total} tone={came.total > 0 ? "text-emerald-400" : "text-neutral-400"} line={cameInLine(came)} foot={came.allCount ? `${money(came.allTotal)} paid in all, from ${came.allCount} ${came.allCount === 1 ? "invoice" : "invoices"}` : undefined}>
+        {listed.length > 0 && (
+          <>
+            {came.rows.length === 0 && <p className={`${label} px-4 pt-3`}>{came.lastName}</p>}
+            <ul className="divide-y divide-neutral-900">
+              {listed.slice(0, 8).map((i) => (
+                <PaidRow key={i.invoice_id} invoice={i} who={payerOf(i, clients)} />
+              ))}
+            </ul>
+            {listed.length > 8 && <p className="px-4 py-3 text-xs text-neutral-400">And {listed.length - 8} more.</p>}
+          </>
+        )}
+      </Answer>
+
       <section className="col-span-2 border border-neutral-800 bg-neutral-950 lg:col-span-5">
         <div className="border-b border-neutral-900 px-4 py-4">
           <p className={label}>Wallet</p>
@@ -79,39 +120,6 @@ export function Money({ data }: { data: Data }) {
         )}
       </Card>
 
-      <div className="col-span-2 grid grid-cols-2 gap-3 lg:col-span-12 lg:grid-cols-4 lg:gap-4">
-        <Stat name="Owed to you" value={owed} format={money} tone={owed > 0 ? "warn" : "quiet"} sub={`${unpaid.length} unpaid ${unpaid.length === 1 ? "invoice" : "invoices"}`} />
-        <Stat name="Paid this month" value={paidThisMonth} format={money} sub="Invoices marked paid" />
-        <Stat name="Paid, all time" value={paid.reduce((a, i) => a + amount(i), 0)} format={money} sub={`${paid.length} ${paid.length === 1 ? "invoice" : "invoices"}`} />
-        <Stat name="Oldest unpaid" value={unpaid.length && madeAt(unpaid[0]) ? daysAgo(madeAt(unpaid[0])!) : 0} format={(n) => `${Math.round(n)} d`} tone={unpaid.length ? undefined : "quiet"} sub={unpaid.length ? `#${unpaid[0].invoice_id} to ${unpaid[0].client_name ?? "a client"}` : "Nothing unpaid"} />
-      </div>
-
-      <Card title="Unpaid invoices" flush className="col-span-2 lg:col-span-6">
-        {unpaid.length === 0 ? (
-          <Empty>Every invoice is paid.</Empty>
-        ) : (
-          <ul className="divide-y divide-neutral-900">
-            {unpaid.map((i) => {
-              const made = madeAt(i);
-              return (
-                <li key={i.invoice_id} className="flex items-center gap-3 px-4 py-3">
-                  <Glyph name="clock" className="text-amber-400" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-white">{i.client_name ?? "Client"}</span>
-                    <span className="block truncate text-xs text-neutral-500">
-                      #{i.invoice_id}
-                      {made ? ` · sent ${daysAgo(made) === 0 ? "today" : `${daysAgo(made)} d ago`}` : ""}
-                      {i.reminder_count ? ` · reminded ${i.reminder_count}x` : " · not reminded yet"}
-                    </span>
-                  </span>
-                  <span className="text-sm tabular-nums text-amber-400">{money(amount(i))}</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
-
       <Card title="Latest card payments" flush className="col-span-2 lg:col-span-6">
         {!on || !wallet.payments?.length ? (
           <Empty>{!wallet ? "Asking Stripe." : on ? "No card payments this month or last." : "Shown once Stripe is connected."}</Empty>
@@ -123,25 +131,6 @@ export function Money({ data }: { data: Data }) {
                 <span className="min-w-0 flex-1 truncate text-sm text-white">{p.from}</span>
                 <span className="shrink-0 text-xs text-neutral-500">{when(p.at)}</span>
                 <span className="shrink-0 text-sm tabular-nums text-white">{exact(p.amountCents)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-
-      <Card title="Paid invoices" flush className="col-span-2 lg:col-span-6">
-        {paid.length === 0 ? (
-          <Empty>No invoice has been paid yet.</Empty>
-        ) : (
-          <ul className="divide-y divide-neutral-900">
-            {paid.slice(0, 8).map((i) => (
-              <li key={i.invoice_id} className="flex items-center gap-3 px-4 py-3">
-                <Glyph name="check" className="text-neutral-500" />
-                <span className="min-w-0 flex-1 truncate text-sm text-white">
-                  {i.client_name ?? "Client"} <span className="text-neutral-500">#{i.invoice_id}</span>
-                </span>
-                <span className="shrink-0 text-xs text-neutral-500">{i.paid_at ? when(i.paid_at) : ""}</span>
-                <span className="shrink-0 text-sm tabular-nums text-neutral-300">{money(amount(i))}</span>
               </li>
             ))}
           </ul>
@@ -165,5 +154,49 @@ export function Money({ data }: { data: Data }) {
         )}
       </Card>
     </div>
+  );
+}
+
+/**
+ * One of the page's two answers: a figure, the sentence that explains it, and the rows that make it up.
+ * @param name The small label above the figure.
+ * @param value The figure, in dollars.
+ * @param tone The figure's text colour.
+ * @param line The sentence under the figure.
+ * @param foot A last quiet line under the rows.
+ * @param children The rows.
+ */
+function Answer({ name, value, tone, line, foot, children }: { name: string; value: number; tone: string; line: string; foot?: string; children?: ReactNode }) {
+  return (
+    <section className="col-span-2 flex min-w-0 flex-col border border-neutral-800 bg-neutral-950 lg:col-span-6">
+      <div className="border-b border-neutral-900 px-4 py-4">
+        <p className={label}>{name}</p>
+        <p className={`mt-2 text-5xl font-semibold tracking-tight ${tone}`}>
+          <CountUp value={value} format={money} />
+        </p>
+        <p className="mt-2 text-sm leading-snug text-neutral-300">{line}</p>
+      </div>
+      <div className="min-h-0 flex-1">{children}</div>
+      {foot && <p className="border-t border-neutral-900 px-4 py-3 text-xs text-neutral-400">{foot}</p>}
+    </section>
+  );
+}
+
+/**
+ * A paid invoice: who paid, which invoice, when and how much.
+ * @param invoice The invoice.
+ * @param who The client it went to, by name.
+ */
+function PaidRow({ invoice, who }: { invoice: Invoice; who: string }) {
+  const at = paidAt(invoice);
+  return (
+    <li className="flex items-center gap-3 px-4 py-3">
+      <Glyph name="check" className="text-emerald-400" />
+      <span className="min-w-0 flex-1 truncate text-sm text-white">
+        {who} <span className="text-neutral-400">#{invoice.invoice_id}</span>
+      </span>
+      <span className="shrink-0 text-xs text-neutral-400">{at ? when(at.getTime()) : ""}</span>
+      <span className="shrink-0 text-sm tabular-nums text-white">{money(amount(invoice))}</span>
+    </li>
   );
 }
