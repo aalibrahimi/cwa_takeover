@@ -40,7 +40,7 @@ export const daysAgo = (at: string | number | Date) => Math.max(0, Math.floor((D
  */
 export const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-export type GlyphName = "check" | "clock" | "alert" | "up" | "flat" | "down" | "dot" | "arrow" | "menu" | "close" | "back" | "plus" | "bell" | "repeat" | "picture";
+export type GlyphName = "check" | "clock" | "alert" | "up" | "flat" | "down" | "dot" | "arrow" | "menu" | "close" | "back" | "plus" | "bell" | "repeat" | "picture" | "caret" | "calendar";
 
 const PATHS: Record<GlyphName, string> = {
   check: "M3.5 8.5l3 3 6-7",
@@ -58,6 +58,8 @@ const PATHS: Record<GlyphName, string> = {
   bell: "M4 11V7.5a4 4 0 018 0V11l1.5 1.5h-11L4 11zM6.5 14h3",
   repeat: "M3 7V5.5h9l-2-2M13 9v1.5H4l2 2",
   picture: "M2.5 3.5h11v9h-11zM2.5 10.5l3.5-3 3 2.5 2-1.5 2.5 2M10.5 6.5v.01",
+  caret: "M4.5 6.5L8 10l3.5-3.5",
+  calendar: "M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v3M10.5 2.5v3",
 };
 
 /**

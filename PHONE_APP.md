@@ -5,7 +5,11 @@ browser tab on a computer, where it uses the full width. Sign in with your email
 
 - **Dashboard**: the clock (how long you have been on it today, and one button to clock in or out), what is owed, what was paid this month, the wallet, your open tasks, what needs you, unpaid
   invoices, the hours of the last two weeks and the latest updates.
-- **Tasks**: yours or everyone's. Tick one off, or give one to someone.
+- **Tasks**: yours or everyone's. Tick one off with a tap, and the tick shows at once. A new task is a title
+  and Add, from Tasks or from the Dashboard's own task card. Under the line are four small buttons: who it is
+  for and what it is for, which keep their last choice on that phone, and its priority and its day, which are
+  for the next task only. The same four can be typed into the line the way the desktop reads them:
+  `Fix the footer @hanif #revora ! fri`.
 - **Clients**: each client with what they owe, what they paid, time this month, what is not billed yet and
   whether automatic billing is on. A card opens in place for its invoices and contact.
 - **Money**: the wallet (the Stripe balance), card payments this month against last, unpaid and paid

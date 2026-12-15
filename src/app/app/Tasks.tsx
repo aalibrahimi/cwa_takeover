@@ -1,14 +1,18 @@
 /**
  * Tasks: yours or everyone's, with the open ones first. Each says what it is for: a client, one of a
- * client's projects, or the company. A task can be ticked off here, and a new one can be given to yourself
- * or to someone else, which is what sends them a notification.
+ * client's projects, or the company. A task is ticked off with one tap, and the tick shows at once. A new
+ * one is a title and Add: who it is for, what it is for, its priority and its day are small buttons under
+ * the line, or shorthand typed into it (src/lib/quickTask.ts). Giving one to someone else is what sends
+ * them a notification.
  */
 
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { getAppSupabase } from "@/lib/appSupabase";
 import { Card, Empty, Glyph, label, localDay, type GlyphName } from "./kit";
+import { dayFromInput, newTaskRow, nextPriority, parseQuick, placesFor, quickSummary, suggestQuick, takeSuggestion, type Priority } from "@/lib/quickTask";
+import { dayLabel } from "@/lib/taskDates";
 import { dueAt, isMine, placeOf, type Client, type Data, type Me, type Project, type Task } from "./data";
 
 const PRIORITY: Record<string, { glyph: GlyphName; tone: string; order: number; word: string }> = {
@@ -43,16 +47,24 @@ export function TaskRow({ task, me, onChanged, showPeople = false, place = "" }:
   const supabase = getAppSupabase();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const done = task.status === "done";
+  // A tick shows at once. It is kept beside the status it was made over, so it gives way as soon as the
+  // list is read again and the task's own status has moved.
+  const [ticked, setTicked] = useState<{ over: string; done: boolean } | null>(null);
+  const done = ticked && ticked.over === task.status ? ticked.done : task.status === "done";
   const p = PRIORITY[(task.priority ?? "medium").toLowerCase()] ?? PRIORITY.medium;
   const due = dueText(task);
   /** Ticks the task off, or puts it back. */
   const toggle = async () => {
+    const next = !done;
     setBusy(true);
     setError("");
-    const { error: failed } = await supabase.from("cwa_todos").update(done ? { status: "to-do", completed_at: null } : { status: "done", completed_at: new Date().toISOString() }).eq("todo_id", task.todo_id);
+    setTicked({ over: task.status, done: next });
+    const { error: failed } = await supabase.from("cwa_todos").update(next ? { status: "done", completed_at: new Date().toISOString() } : { status: "to-do", completed_at: null }).eq("todo_id", task.todo_id);
     setBusy(false);
-    if (failed) return setError(failed.message);
+    if (failed) {
+      setTicked(null);
+      return setError(`That did not save: ${failed.message}`);
+    }
     onChanged();
   };
   const from = task.assigned_by && task.assigned_by.toLowerCase() !== me.username.toLowerCase() ? `from ${task.assigned_by}` : "";
@@ -86,24 +98,59 @@ export function TaskRow({ task, me, onChanged, showPeople = false, place = "" }:
   );
 }
 
+/** Where the last "give it to" and "it is for" choices are kept on this device. */
+const KEPT = { to: "takeover.addTask.to", place: "takeover.addTask.for" };
+
 /**
- * The form that adds a task and gives it to someone.
+ * Reads a kept choice. Empty when there is none, when the browser will not allow it, or off the browser.
+ * @param key Where it is kept.
+ */
+function recall(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Keeps a choice for the next task, or forgets it when it is the usual one.
+ * @param key Where it is kept.
+ * @param value The choice, or empty to forget it.
+ */
+function keep(key: string, value: string) {
+  try {
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch {
+    // A browser that refuses to keep it still adds the task.
+  }
+}
+
+/**
+ * The line a task is added from: a title and Add. Who it is for and what it is for are two small buttons
+ * that keep their last choice on this device, so giving someone a run of tasks is choosing them once. The
+ * priority and the day are for the next task only. All four can be typed into the line too.
  * @param me The signed-in person.
  * @param clients Every client, for choosing what the task is for.
  * @param projects Every project, listed under its client.
  * @param onAdded Called once the task is saved.
+ * @param open True to show the small buttons from the start. Otherwise they show once the line is in use.
  */
-function AddTask({ me, clients, projects, onAdded }: { me: Me; clients: Client[]; projects: Project[]; onAdded: () => void }) {
+export function AddTask({ me, clients, projects, onAdded, open = false }: { me: Me; clients: Client[]; projects: Project[]; onAdded: () => void; open?: boolean }) {
   const supabase = getAppSupabase();
   const [people, setPeople] = useState<string[]>([me.username]);
-  const [title, setTitle] = useState("");
-  const [to, setTo] = useState(me.username);
-  const [due, setDue] = useState("");
-  const [priority, setPriority] = useState("medium");
-  // What the task is for: "" for the company, a client's id, or "<client>/<project>".
-  const [place, setPlace] = useState("");
+  const [text, setText] = useState("");
+  const [used, setUsed] = useState(false);
+  // The form only shows once a person is signed in, in the browser, so the kept choices can be read at once.
+  const [keptTo, setKeptTo] = useState(() => recall(KEPT.to));
+  const [keptPlace, setKeptPlace] = useState(() => recall(KEPT.place));
+  // The priority and the day chosen from the buttons, for the next task only. What is typed wins over them.
+  const [picked, setPicked] = useState<Priority>("medium");
+  const [day, setDay] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     void supabase
       .from("employee")
@@ -113,62 +160,138 @@ function AddTask({ me, clients, projects, onAdded }: { me: Me; clients: Client[]
         if (names.length) setPeople(names.includes(me.username) ? names : [me.username, ...names]);
       });
   }, [supabase, me.username]);
+
+  const places = useMemo(() => placesFor(clients, projects), [clients, projects]);
+  const typed = useMemo(() => parseQuick(text, me.username, people, places), [text, me.username, people, places]);
+  const offers = useMemo(() => suggestQuick(text, people, places), [text, people, places]);
+  // What the next task gets: what was typed into the line, else the last choice, else you and the company.
+  const to = typed.assignee ?? people.find((p) => p.toLowerCase() === keptTo.toLowerCase()) ?? me.username;
+  const place = typed.place ?? (places.some((p) => p.value === keptPlace) ? keptPlace : "");
+  const priority: Priority = typed.priority ?? picked;
+  const due = typed.due ?? dayFromInput(day);
+  const dueLabel = typed.dueLabel ?? (due ? dayLabel(due) : null);
+  const placeLabel = places.find((p) => p.value === place)?.label ?? "Company";
+  const forMe = to.toLowerCase() === me.username.toLowerCase();
+  const summary = quickSummary({ to, placeLabel, isCompany: !place, priority, dueLabel }, me.username);
+
   /**
-   * Saves the task, with the same columns the desktop app writes.
+   * Saves the task, and leaves the line ready for the next one.
    * @param e The form's submit event.
    */
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    const text = title.trim();
-    if (!text) return;
+    if (!typed.title || busy) return;
     setBusy(true);
     setError("");
-    const [clientId, projectId] = place.split("/");
-    // The client and project are only sent for a client task, so a company task saves on any database.
-    const { error: failed } = await supabase.from("cwa_todos").insert({ title: text, description: "", label: clientId ? "Client" : "Personal", status: "to-do", priority, priorityOrder: PRIORITY[priority].order, assignee: [to], deadline: due, company: "CodeWithAli", assigned_by: me.username, completed_at: null, ...(clientId ? { client_id: clientId, ...(projectId ? { client_project_id: projectId } : {}) } : {}) });
+    const { error: failed } = await supabase.from("cwa_todos").insert(newTaskRow({ title: typed.title, to, by: me.username, place, priority, due }));
     setBusy(false);
-    if (failed) return setError(/client_id|client_project_id/.test(failed.message) ? "Tasks can't be given a client yet. Run migrations/tasks_01_clients.sql in Supabase." : failed.message);
-    setTitle("");
-    setDue("");
+    if (failed) return setError(/client_id|client_project_id/.test(failed.message) ? "Tasks can't be given a client yet. Run migrations/tasks_01_clients.sql in Supabase." : `The task was not saved: ${failed.message}`);
+    setText("");
+    setPicked("medium");
+    setDay("");
     onAdded();
+    input.current?.focus();
   };
-  const field = "h-11 border border-neutral-800 bg-black px-3 text-base text-white outline-none focus:border-red-700";
+
+  const mark = PRIORITY[priority];
+  // Medium priority and no date are the usual case, so those two are a glyph alone and the row stays on one line.
+  const chip = "relative flex h-9 items-center justify-center gap-1.5 border px-2.5 text-sm focus-within:border-white";
+  const lit = "border-neutral-500 text-white";
+  const dim = "border-neutral-800 text-neutral-300";
+  const cover = "absolute inset-0 h-full w-full cursor-pointer opacity-0";
   return (
-    <form onSubmit={add} className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1fr)_13rem_11rem_8rem_10rem_auto]">
-      <input aria-label="New task" placeholder="Add a task" value={title} onChange={(e) => setTitle(e.target.value)} className={`${field} col-span-2 lg:col-span-1`} />
-      <select aria-label="What it is for" value={place} onChange={(e) => setPlace(e.target.value)} className={`${field} col-span-2 lg:col-span-1`}>
-        <option value="">Company (not for a client)</option>
-        {clients.map((c) => [
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>,
-          ...projects
-            .filter((p) => p.client_id === c.id && p.status !== "done")
-            .map((p) => (
-              <option key={p.id} value={`${c.id}/${p.id}`}>
-                {c.name} · {p.name}
-              </option>
-            )),
-        ])}
-      </select>
-      <select aria-label="Give it to" value={to} onChange={(e) => setTo(e.target.value)} className={field}>
-        {people.map((p) => (
-          <option key={p} value={p}>
-            {p === me.username ? `Me (${p})` : p}
-          </option>
-        ))}
-      </select>
-      <select aria-label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)} className={field}>
-        <option value="high">High</option>
-        <option value="medium">Medium</option>
-        <option value="low">Low</option>
-      </select>
-      <input aria-label="Due date" type="date" value={due} onChange={(e) => setDue(e.target.value)} className={`${field} [color-scheme:dark]`} />
-      <button type="submit" disabled={busy || !title.trim()} className="flex h-11 items-center justify-center gap-2 bg-red-700 px-5 text-sm font-semibold text-white disabled:opacity-40">
-        <Glyph name="plus" />
-        Add
-      </button>
-      {error && <p role="alert" className="col-span-2 text-sm text-red-400 lg:col-span-6">{error}</p>}
+    <form onSubmit={add} className="flex flex-col gap-2">
+      <div className="flex gap-2">
+        <input ref={input} aria-label="New task" placeholder={forMe ? "Add a task" : `Give ${to} a task`} value={text} onChange={(e) => setText(e.target.value)} onFocus={() => setUsed(true)} enterKeyHint="done" autoComplete="off" className="h-11 min-w-0 flex-1 border border-neutral-800 bg-black px-3 text-base text-white outline-none placeholder:text-neutral-500 focus:border-red-700" />
+        <button type="submit" disabled={busy || !typed.title} className="flex h-11 shrink-0 items-center justify-center gap-2 bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-40">
+          <Glyph name="plus" />
+          Add
+        </button>
+      </div>
+      {(open || used || text !== "") && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className={`${chip} min-w-0 ${forMe ? dim : lit}`}>
+            <span className="truncate">{forMe ? "Me" : to}</span>
+            <Glyph name="caret" size={12} className="text-neutral-500" />
+            <select
+              aria-label="Give it to"
+              value={to}
+              onChange={(e) => {
+                const next = e.target.value.toLowerCase() === me.username.toLowerCase() ? "" : e.target.value;
+                setKeptTo(next);
+                keep(KEPT.to, next);
+              }}
+              className={cover}
+            >
+              {people.map((p) => (
+                <option key={p} value={p}>
+                  {p.toLowerCase() === me.username.toLowerCase() ? `Me (${p})` : p}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={`${chip} min-w-0 max-w-[14rem] ${place ? lit : dim}`}>
+            <span className="truncate">{placeLabel}</span>
+            <Glyph name="caret" size={12} className="text-neutral-500" />
+            <select
+              aria-label="What it is for"
+              value={place}
+              onChange={(e) => {
+                setKeptPlace(e.target.value);
+                keep(KEPT.place, e.target.value);
+              }}
+              className={cover}
+            >
+              {places.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.value ? p.label : "Company (not for a client)"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" aria-label={`${mark.word}. Tap to change it.`} onClick={() => setPicked(nextPriority(priority))} disabled={typed.priority !== null} className={`${chip} min-w-9 ${priority === "medium" ? dim : lit}`}>
+            <Glyph name={mark.glyph} className={mark.tone} />
+            {priority === "high" ? "High" : priority === "low" ? "Low" : ""}
+          </button>
+          <span className="flex min-w-0 items-center">
+            <label className={`${chip} min-w-9 ${dueLabel ? lit : dim}`}>
+              <Glyph name="calendar" className={dueLabel ? "text-white" : "text-neutral-500"} />
+              {dueLabel}
+              <input
+                aria-label={dueLabel ? `Due ${dueLabel}. Tap to change it.` : "Due date"}
+                type="date"
+                value={day}
+                onChange={(e) => setDay(e.target.value)}
+                onClick={(e) => {
+                  try {
+                    e.currentTarget.showPicker?.();
+                  } catch {
+                    // The browser opens its own picker on the tap.
+                  }
+                }}
+                className={`${cover} [color-scheme:dark]`}
+              />
+            </label>
+            {day && !typed.due && (
+              <button type="button" aria-label="No date" onClick={() => setDay("")} className="flex h-9 w-9 items-center justify-center border border-l-0 border-neutral-500 text-neutral-400 hover:text-white">
+                <Glyph name="close" size={12} />
+              </button>
+            )}
+          </span>
+        </div>
+      )}
+      {offers.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {offers.map((o) => (
+            <button key={o.insert} type="button" onClick={() => { setText(takeSuggestion(text, o.insert)); input.current?.focus(); }} className="h-9 border border-neutral-700 px-2.5 text-sm text-neutral-200 hover:border-white">
+              {o.label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        typed.title && summary && <p className="text-xs leading-snug text-neutral-300">Adds it {summary}.</p>
+      )}
+      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
     </form>
   );
 }
@@ -195,7 +318,7 @@ export function Tasks({ me, data }: { me: Me; data: Data }) {
   return (
     <div className="flex flex-col gap-3 p-3 lg:gap-4 lg:p-6">
       <Card>
-        <AddTask me={me} clients={data.clients} projects={data.projects} onAdded={data.reload} />
+        <AddTask me={me} clients={data.clients} projects={data.projects} onAdded={data.reload} open />
       </Card>
       <div role="tablist" aria-label="Whose tasks" className="flex self-start border border-neutral-800">
         {(["mine", "all"] as const).map((w) => (

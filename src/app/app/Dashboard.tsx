@@ -11,7 +11,7 @@ import { Card, Empty, Glyph, Quiet, Stat, daysAgo, hours, label, localDay, money
 import { amount, byUrgency, daysCovered, dueAt, isMine, madeAt, placeOf, sumsFor, type Data, type Me } from "./data";
 import { cameIn, payerOf, totalOf, unpaidInvoices } from "./moneyRules";
 import { ClockCard } from "./Clock";
-import { TaskRow } from "./Tasks";
+import { AddTask, TaskRow } from "./Tasks";
 import { updateGlyph } from "./Updates";
 import type { View } from "./page";
 
@@ -127,6 +127,9 @@ export function Dashboard({ me, data, go }: { me: Me; data: Data; go: (view: Vie
       </Card>
 
       <Card title="Your tasks" flush className="col-span-2 lg:col-span-6" action={<Quiet onClick={() => go("tasks")}>All tasks</Quiet>}>
+        <div className="border-b border-neutral-900 p-3">
+          <AddTask me={me} clients={clients} projects={data.projects} onAdded={data.reload} />
+        </div>
         {mine.length === 0 ? (
           <Empty>No open tasks are on you.</Empty>
         ) : (
