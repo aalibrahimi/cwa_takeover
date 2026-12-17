@@ -43,7 +43,7 @@ function ClientCard({ client, sums, twin }: { client: Client; sums: ClientSums; 
   const used = budget ? Math.min(1, sums.monthMinutes / budget) : 0;
   const who = client.contact_name?.trim() || client.contact_email?.trim() || "";
   return (
-    <section className="border border-neutral-800 bg-neutral-950">
+    <section className="rounded-[20px] bg-[#1c1c1e]">
       <header className="flex items-start justify-between gap-3 px-4 pt-4">
         <div className="min-w-0">
           <h2 className="truncate text-lg font-semibold tracking-tight text-white">{client.name}</h2>
@@ -59,7 +59,7 @@ function ClientCard({ client, sums, twin }: { client: Client; sums: ClientSums; 
         </span>
       </header>
 
-      <div className="mt-3 grid grid-cols-2 divide-x divide-y divide-neutral-900 border-y border-neutral-900 sm:grid-cols-4 sm:divide-y-0">
+      <div className="mt-3 grid grid-cols-2 divide-x divide-y divide-white/[0.08] border-y border-white/[0.08] sm:grid-cols-4 sm:divide-y-0">
         <Figure name="Owed" value={sums.owed > 0 ? money(sums.owed) : "Nothing"} tone={sums.owed > 0 ? "warn" : "quiet"} />
         <Figure name="Paid" value={money(sums.paid)} tone={sums.paid > 0 ? undefined : "quiet"} />
         <Figure name="This month" value={hours(sums.monthMinutes)} tone={sums.monthMinutes > 0 ? undefined : "quiet"} />
@@ -88,14 +88,14 @@ function ClientCard({ client, sums, twin }: { client: Client; sums: ClientSums; 
       </button>
 
       {open && (
-        <div className="border-t border-neutral-900">
+        <div className="border-t border-white/[0.08]">
           {sums.unbilledMinutes > 0 && (
-            <p className="border-b border-neutral-900 px-4 py-3 text-sm leading-snug text-neutral-300">
+            <p className="border-b border-white/[0.08] px-4 py-3 text-sm leading-snug text-neutral-300">
               {hours(sums.unbilledMinutes)} of billable time is not on an invoice yet. {client.auto_billing ? "It goes out with the next automatic invoice." : "Raise an invoice for it from the desktop app."}
             </p>
           )}
           <ClientInvoices sums={sums} clientId={client.id} />
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t border-neutral-900 px-4 py-3 text-sm">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t border-white/[0.08] px-4 py-3 text-sm">
             <dt className="text-neutral-500">Contact</dt>
             <dd className="truncate text-neutral-200">{client.contact_name?.trim() || "Not set"}</dd>
             <dt className="text-neutral-500">Email</dt>
@@ -126,7 +126,7 @@ function ClientInvoices({ sums, clientId }: { sums: ClientSums; clientId: string
   if (!sums.lastInvoice) return <Empty>No invoice has been raised for this client.</Empty>;
   const rows = sums.unpaid.length ? sums.unpaid : [sums.lastInvoice];
   return (
-    <ul className="divide-y divide-neutral-900">
+    <ul className="divide-y divide-white/[0.08]">
       {rows.slice(0, 6).map((i) => {
         const made = madeAt(i);
         const paid = i.status === "paid";

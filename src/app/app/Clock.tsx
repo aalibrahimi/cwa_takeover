@@ -92,15 +92,15 @@ export function ClockCard({ me, className = "" }: { me: Me; className?: string }
     setBusy(false);
   };
 
-  const primary = "h-11 px-5 text-sm font-semibold disabled:opacity-50";
+  const primary = "h-10 rounded-full px-5 text-[15px] font-semibold transition-transform duration-200 ease-out active:scale-95 disabled:opacity-50";
   return (
-    <section aria-label="Clock" className={`flex min-w-0 items-center gap-4 border border-neutral-800 bg-neutral-950 px-4 py-4 ${className}`}>
+    <section aria-label="Clock" className={`flex min-w-0 items-center gap-4 rounded-[20px] px-4 py-4 ${where.on ? "bg-gradient-to-br from-[#3a0d16] to-[#1c1c1e] to-70%" : "bg-[#1c1c1e]"} ${className}`}>
       <div className="min-w-0 flex-1">
         <p className={`${label} flex items-center gap-2`}>
           <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${where.on ? "bg-emerald-500 motion-safe:animate-pulse" : "bg-neutral-700"}`} />
           Clock
         </p>
-        <p className="mt-2 text-3xl font-semibold tracking-tight text-white">
+        <p className="mt-1 text-[30px] font-bold tracking-tight text-white">
           {shifts === null ? <span className="text-neutral-700">--</span> : <CountUp value={minutes} format={spell} />}
           <span className="ml-2 text-sm font-normal tracking-normal text-neutral-400">today</span>
         </p>
@@ -115,7 +115,7 @@ export function ClockCard({ me, className = "" }: { me: Me; className?: string }
         <div className="flex shrink-0 flex-col items-stretch gap-2">
           {where.on ? (
             <>
-              <button type="button" disabled={busy} onClick={() => void clockOut(where.id, new Date().toISOString())} className={`${primary} border border-neutral-600 text-white hover:border-white`}>
+              <button type="button" disabled={busy} onClick={() => void clockOut(where.id, new Date().toISOString())} className={`${primary} bg-white text-black`}>
                 Clock out
               </button>
               {where.quietSince && (

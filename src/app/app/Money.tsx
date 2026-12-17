@@ -38,7 +38,7 @@ export function Money({ data }: { data: Data }) {
     <div className="grid grid-cols-2 gap-3 p-3 lg:grid-cols-12 lg:gap-4 lg:p-6">
       <Answer name="Owed to you" value={owed} tone={owed > 0 ? "text-amber-400" : "text-neutral-400"} line={owedLine(unpaid, clients, now)}>
         {unpaid.length > 0 && (
-          <ul className="divide-y divide-neutral-900">
+          <ul className="divide-y divide-white/[0.08]">
             {unpaid.map((i) => {
               const made = madeAt(i);
               const days = made ? daysBetween(made, now) : null;
@@ -65,7 +65,7 @@ export function Money({ data }: { data: Data }) {
         {listed.length > 0 && (
           <>
             {came.rows.length === 0 && <p className={`${label} px-4 pt-3`}>{came.lastName}</p>}
-            <ul className="divide-y divide-neutral-900">
+            <ul className="divide-y divide-white/[0.08]">
               {listed.slice(0, 8).map((i) => (
                 <PaidRow key={i.invoice_id} invoice={i} who={payerOf(i, clients)} />
               ))}
@@ -75,13 +75,13 @@ export function Money({ data }: { data: Data }) {
         )}
       </Answer>
 
-      <section className="col-span-2 border border-neutral-800 bg-neutral-950 lg:col-span-5">
-        <div className="border-b border-neutral-900 px-4 py-4">
+      <section className="col-span-2 rounded-[20px] bg-[#1c1c1e] lg:col-span-5">
+        <div className="border-b border-white/[0.08] px-4 py-4">
           <p className={label}>Wallet</p>
           <p className="mt-2 text-5xl font-semibold tracking-tight text-white">{on ? exact(wallet.availableCents ?? 0) : <span className="text-neutral-700">--</span>}</p>
           <p className="mt-2 text-sm leading-snug text-neutral-500">{!wallet ? "Asking Stripe." : on ? "In your Stripe balance, ready to be paid out to the bank." : (wallet.error ?? "Stripe is not connected on the site, so there is no balance to show. Set STRIPE_SECRET_KEY on Vercel.")}</p>
         </div>
-        <div className="grid grid-cols-2 divide-x divide-neutral-900">
+        <div className="grid grid-cols-2 divide-x divide-white/[0.08]">
           <div className="px-4 py-3">
             <p className={label}>On its way</p>
             <p className="mt-1 text-lg font-semibold tabular-nums text-neutral-300">{on ? exact(wallet.pendingCents ?? 0) : "--"}</p>
@@ -124,7 +124,7 @@ export function Money({ data }: { data: Data }) {
         {!on || !wallet.payments?.length ? (
           <Empty>{!wallet ? "Asking Stripe." : on ? "No card payments this month or last." : "Shown once Stripe is connected."}</Empty>
         ) : (
-          <ul className="divide-y divide-neutral-900">
+          <ul className="divide-y divide-white/[0.08]">
             {wallet.payments.map((p) => (
               <li key={p.id} className="flex items-center gap-3 px-4 py-3">
                 <Glyph name="check" className="text-neutral-500" />
@@ -141,7 +141,7 @@ export function Money({ data }: { data: Data }) {
         {!on || !wallet.payouts?.length ? (
           <Empty>{!wallet ? "Asking Stripe." : on ? "No payouts yet." : "Shown once Stripe is connected."}</Empty>
         ) : (
-          <ul className="divide-y divide-neutral-900">
+          <ul className="divide-y divide-white/[0.08]">
             {wallet.payouts.map((p) => (
               <li key={p.id} className="flex items-center gap-3 px-4 py-3">
                 <Glyph name={p.status === "paid" ? "check" : p.status === "failed" || p.status === "canceled" ? "alert" : "clock"} className={p.status === "failed" || p.status === "canceled" ? "text-red-500" : "text-neutral-500"} />
@@ -168,8 +168,8 @@ export function Money({ data }: { data: Data }) {
  */
 function Answer({ name, value, tone, line, foot, children }: { name: string; value: number; tone: string; line: string; foot?: string; children?: ReactNode }) {
   return (
-    <section className="col-span-2 flex min-w-0 flex-col border border-neutral-800 bg-neutral-950 lg:col-span-6">
-      <div className="border-b border-neutral-900 px-4 py-4">
+    <section className="col-span-2 flex min-w-0 flex-col rounded-[20px] bg-[#1c1c1e] lg:col-span-6">
+      <div className="border-b border-white/[0.08] px-4 py-4">
         <p className={label}>{name}</p>
         <p className={`mt-2 text-5xl font-semibold tracking-tight ${tone}`}>
           <CountUp value={value} format={money} />
@@ -177,7 +177,7 @@ function Answer({ name, value, tone, line, foot, children }: { name: string; val
         <p className="mt-2 text-sm leading-snug text-neutral-300">{line}</p>
       </div>
       <div className="min-h-0 flex-1">{children}</div>
-      {foot && <p className="border-t border-neutral-900 px-4 py-3 text-xs text-neutral-400">{foot}</p>}
+      {foot && <p className="border-t border-white/[0.08] px-4 py-3 text-xs text-neutral-400">{foot}</p>}
     </section>
   );
 }

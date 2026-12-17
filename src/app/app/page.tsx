@@ -11,8 +11,9 @@
  *   Chat        the General channel and your direct messages.
  *   Updates     everything you were told about, and the switch for notifications on this device.
  *
- * On a phone the sections are behind the menu button at the top left. On a wide screen they sit in a rail
- * down the left and the page uses the full width.
+ * On a phone a bar at the foot holds Home, Tasks, Clients and Updates, and "More" opens a sheet with the rest
+ * (Ali, Dec 17, 2026, asked for the look of an iPhone app and picked it from pictures). On a wide screen the
+ * sections sit in a rail down the left and the page uses the full width.
  *
  * It talks to the same Supabase project as the desktop app, with the public key, so what a person can see is
  * decided by row-level security there. The app is limited to the CEO and COO for now. It can clock you in and
@@ -31,7 +32,7 @@ import { Money } from "./Money";
 import { Outreach } from "./Outreach";
 import { Tasks } from "./Tasks";
 import { Updates } from "./Updates";
-import { Glyph, label } from "./kit";
+import { Glyph, label, type GlyphName } from "./kit";
 import { dueAt, isMine, useData, type Me } from "./data";
 
 const FOUNDER_RANK = 99;
@@ -39,8 +40,15 @@ const FOUNDER_RANK = 99;
 const FOUNDER_ROLES = ["ceo", "coo"];
 
 export type View = "dashboard" | "outreach" | "tasks" | "clients" | "money" | "chat" | "updates";
+/** The four sections on the phone's bar, with their glyphs. The rest are behind "More". */
+const TABS: { key: View; name: string; glyph: GlyphName }[] = [
+  { key: "dashboard", name: "Home", glyph: "home" },
+  { key: "tasks", name: "Tasks", glyph: "check" },
+  { key: "clients", name: "Clients", glyph: "people" },
+  { key: "updates", name: "Updates", glyph: "bell" },
+];
 const VIEWS: { key: View; name: string }[] = [
-  { key: "dashboard", name: "Dashboard" },
+  { key: "dashboard", name: "Home" },
   { key: "outreach", name: "Outreach" },
   { key: "tasks", name: "Tasks" },
   { key: "clients", name: "Clients" },
@@ -97,7 +105,7 @@ export default function PhoneApp() {
       <Centered>
         <p className="text-lg font-semibold text-white">The phone app is limited to the founders for now.</p>
         {why && <p className="mt-3 max-w-sm text-sm text-neutral-500">{why}</p>}
-        <button type="button" onClick={() => void supabase.auth.signOut()} className="mt-5 border border-neutral-700 px-4 py-2 text-sm text-white">
+        <button type="button" onClick={() => void supabase.auth.signOut()} className="mt-5 rounded-full bg-[#1c1c1e] px-5 py-2 text-sm text-white">
           Sign out
         </button>
       </Centered>
@@ -166,15 +174,15 @@ function Shell({ me, token }: { me: Me; token: string }) {
   const nav = (
     <nav aria-label="Sections" className="flex flex-1 flex-col">
       <p className="flex items-center gap-2 px-5 pb-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] text-sm font-semibold text-white">
-        <span aria-hidden className="inline-block h-2.5 w-2.5 bg-red-700" />
+        <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-full bg-rose-500" />
         Takeover
       </p>
-      <ul className="flex-1">
+      <ul className="flex-1 px-2">
         {VIEWS.map((v) => (
           <li key={v.key}>
-            <button type="button" aria-current={view === v.key ? "page" : undefined} onClick={() => go(v.key)} className={`flex w-full items-center justify-between border-l-2 px-5 py-3 text-left text-[15px] ${view === v.key ? "border-red-700 bg-neutral-900 font-semibold text-white" : "border-transparent text-neutral-400 hover:text-white"}`}>
+            <button type="button" aria-current={view === v.key ? "page" : undefined} onClick={() => go(v.key)} className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[15px] transition-colors duration-200 ease-out ${view === v.key ? "bg-[#1c1c1e] font-semibold text-white" : "text-neutral-400 hover:text-white"}`}>
               {v.name}
-              {counts[v.key] ? <span className="text-xs tabular-nums text-amber-400">{counts[v.key]}</span> : null}
+              {counts[v.key] ? <span className="text-xs tabular-nums text-orange-400">{counts[v.key]}</span> : null}
             </button>
           </li>
         ))}
@@ -189,36 +197,57 @@ function Shell({ me, token }: { me: Me; token: string }) {
     </nav>
   );
 
-  return (
-    <div className="flex h-dvh bg-black text-white">
-      <aside className="hidden w-56 shrink-0 flex-col border-r border-neutral-800 lg:flex">{nav}</aside>
+  const onBar = TABS.some((t) => t.key === view);
+  const rest = VIEWS.filter((v) => !TABS.some((t) => t.key === v.key));
 
+  return (
+    <div className="flex h-dvh bg-black text-white" style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif' }}>
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-white/[0.08] lg:flex">{nav}</aside>
+
+      {/* "More": a sheet from the foot with the sections that are not on the bar, and signing out. */}
       {menu && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-          <button type="button" aria-label="Close the menu" onClick={() => setMenu(false)} className="absolute inset-0 bg-black/70" />
-          <aside className="absolute inset-y-0 left-0 flex w-[78%] max-w-xs flex-col border-r border-neutral-800 bg-neutral-950">{nav}</aside>
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="More">
+          <button type="button" aria-label="Close" onClick={() => setMenu(false)} className="absolute inset-0 bg-black/60" />
+          <div className="absolute inset-x-0 bottom-0 rounded-t-[28px] bg-[#1c1c1e] px-4 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-3">
+            <span aria-hidden className="mx-auto block h-1 w-9 rounded-full bg-neutral-600" />
+            <ul className="mt-4 overflow-hidden rounded-[16px] bg-[#2c2c2e]">
+              {rest.map((v) => (
+                <li key={v.key} className="border-t border-white/[0.08] first:border-t-0">
+                  <button type="button" aria-current={view === v.key ? "page" : undefined} onClick={() => go(v.key)} className="flex w-full items-center justify-between px-4 py-3.5 text-left text-[17px] text-white active:bg-[#3a3a3c]">
+                    {v.name}
+                    <span className="flex items-center gap-2 text-neutral-500">
+                      {counts[v.key] ? <span className="text-sm tabular-nums text-orange-400">{counts[v.key]}</span> : null}
+                      <Glyph name="arrow" size={13} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 flex items-center justify-between px-1">
+              <p className="min-w-0 truncate text-[15px] text-neutral-400">
+                {me.username} · {me.role || "Founder"}
+              </p>
+              <button type="button" onClick={() => void supabase.auth.signOut()} className="text-[15px] font-medium text-rose-400">
+                Sign out
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-neutral-800 px-3 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] lg:px-6 lg:pb-4 lg:pt-4">
-          <button type="button" aria-label="Open the menu" aria-expanded={menu} onClick={() => setMenu(true)} className="flex h-10 w-10 items-center justify-center border border-neutral-800 text-white lg:hidden">
-            <Glyph name="menu" size={18} />
-          </button>
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-xl font-semibold tracking-tight lg:text-2xl">{view === "dashboard" ? `Hello, ${me.username}` : title}</h1>
-            <p className="truncate text-xs text-neutral-500">{view === "dashboard" ? today : data.loading ? "Loading" : "Live"}</p>
-          </div>
-          <button type="button" aria-label="Updates" onClick={() => go("updates")} className="flex h-10 w-10 items-center justify-center border border-neutral-800 text-neutral-300 hover:text-white">
-            <Glyph name="bell" size={17} />
-          </button>
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {/* A large title, as on an iPhone: the day above "Hello" on Home, the section's name elsewhere. */}
+        <header className="px-5 pb-2 pt-[calc(env(safe-area-inset-top)+0.9rem)] lg:px-6 lg:pb-3 lg:pt-5">
+          <p className="truncate text-[13px] font-semibold uppercase tracking-wide text-neutral-500">{view === "dashboard" ? today : data.loading ? "Loading" : "\u00a0"}</p>
+          <h1 className="truncate text-[32px] font-extrabold leading-tight tracking-tight">{view === "dashboard" ? `Hello, ${me.username}` : title}</h1>
         </header>
         {data.problems.length > 0 && (
-          <div role="alert" className="border-b border-neutral-800 bg-neutral-950 px-4 py-2.5 text-sm leading-snug text-amber-400 lg:px-6">
+          <div role="alert" className="mx-4 mb-2 rounded-[14px] bg-[#1c1c1e] px-4 py-2.5 text-sm leading-snug text-orange-400 lg:mx-6">
             {data.problems.join(" ")}
           </div>
         )}
-        <main className={`min-h-0 flex-1 ${view === "chat" ? "overflow-hidden" : "overflow-y-auto"}`}>
+        {/* Room at the foot for the bar, so the last row and the chat box are never under it. */}
+        <main className={`min-h-0 flex-1 pb-[calc(env(safe-area-inset-bottom)+5.75rem)] lg:pb-0 ${view === "chat" ? "overflow-hidden" : "overflow-y-auto"}`}>
           {view === "dashboard" && <Dashboard me={me} data={data} go={go} />}
           {view === "outreach" && <Outreach token={token} />}
           {view === "tasks" && <Tasks me={me} data={data} />}
@@ -227,6 +256,21 @@ function Shell({ me, token }: { me: Me; token: string }) {
           {view === "chat" && <Chat me={me} open={openChat} onOpen={setOpenChat} />}
           {view === "updates" && <Updates data={data} token={token} />}
         </main>
+
+        {/* The bar at the foot: a floating rounded strip, blurred over what scrolls under it. */}
+        <nav aria-label="Sections" className="absolute inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.6rem)] z-30 flex h-16 items-center justify-around rounded-[32px] border border-white/[0.08] bg-[#262628]/80 backdrop-blur-xl lg:hidden">
+          {TABS.map((t) => (
+            <button key={t.key} type="button" aria-current={view === t.key ? "page" : undefined} onClick={() => go(t.key)} className={`relative flex h-full flex-1 flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors duration-200 ease-out ${view === t.key ? "text-rose-400" : "text-neutral-500"}`}>
+              <Glyph name={t.glyph} size={21} />
+              {t.name}
+              {counts[t.key] ? <span className="absolute right-[26%] top-2 min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-4 text-white">{counts[t.key]}</span> : null}
+            </button>
+          ))}
+          <button type="button" aria-expanded={menu} onClick={() => setMenu(true)} className={`flex h-full flex-1 flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors duration-200 ease-out ${onBar ? "text-neutral-500" : "text-rose-400"}`}>
+            <Glyph name="more" size={21} />
+            {onBar ? "More" : title}
+          </button>
+        </nav>
       </div>
     </div>
   );
@@ -276,11 +320,11 @@ function SignIn() {
       setBusy(false);
     }
   };
-  const field = "w-full border border-neutral-700 bg-neutral-950 px-3 py-3 text-base text-white outline-none focus:border-red-700";
+  const field = "w-full rounded-xl bg-[#1c1c1e] px-3.5 py-3 text-base text-white outline-none focus:ring-2 focus:ring-rose-500/60";
   return (
     <form onSubmit={submit} className="mx-auto flex h-dvh max-w-sm flex-col justify-center gap-4 bg-black px-6">
       <p className="flex items-center gap-2 text-sm font-semibold text-white">
-        <span aria-hidden className="inline-block h-2.5 w-2.5 bg-red-700" />
+        <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-full bg-rose-500" />
         Takeover
       </p>
       <h1 className="text-3xl font-semibold tracking-tight text-white">Sign in</h1>
@@ -297,7 +341,7 @@ function SignIn() {
         )}
       </label>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      <button type="submit" disabled={busy} className="bg-red-700 py-3 text-base font-semibold text-white disabled:opacity-60">
+      <button type="submit" disabled={busy} className="rounded-xl bg-rose-600 py-3 text-base font-semibold text-white disabled:opacity-60">
         {busy ? "Signing in" : "Sign in"}
       </button>
       <button

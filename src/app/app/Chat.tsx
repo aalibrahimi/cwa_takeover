@@ -117,7 +117,7 @@ export function Chat({ me, open, onOpen }: { me: Me; open: string | null; onOpen
       <div className="flex min-h-0 w-full border-neutral-800 lg:border">
         <aside className={`min-h-0 w-full flex-col overflow-y-auto lg:flex lg:w-80 lg:shrink-0 lg:border-r lg:border-neutral-800 ${open ? "hidden" : "flex"}`}>
           {error && <p role="alert" className="px-4 py-3 text-sm text-red-400">{error}</p>}
-          <ul className="divide-y divide-neutral-900">
+          <ul className="divide-y divide-white/[0.08]">
             {all.map((g) => {
               const m = last[g];
               return (
@@ -269,7 +269,7 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 border-b border-neutral-900 px-3 py-3">
+      <div className="flex items-center gap-2 border-b border-white/[0.08] px-3 py-3">
         <button type="button" aria-label="Back to conversations" onClick={onBack} className="flex h-8 w-8 items-center justify-center text-neutral-400 lg:hidden">
           <Glyph name="back" size={16} />
         </button>
@@ -292,7 +292,7 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
               {picturesOf(m).length > 0 && (
                 <span className={`mb-1 grid max-w-[85%] gap-1 lg:max-w-[60%] ${picturesOf(m).length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
                   {picturesOf(m).map((url) => (
-                    <a key={url} href={url} target="_blank" rel="noreferrer" className="block border border-neutral-800 bg-neutral-950">
+                    <a key={url} href={url} target="_blank" rel="noreferrer" className="block rounded-[20px] bg-[#1c1c1e]">
                       {/* eslint-disable-next-line @next/next/no-img-element -- chat pictures come from storage at any size; the plain element keeps their own shape */}
                       <img src={url} alt={`Picture from ${m.sent_by}`} loading="lazy" onLoad={() => end.current?.scrollIntoView({ block: "end" })} className="max-h-72 w-full object-cover" />
                     </a>
@@ -307,7 +307,7 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
       </div>
       {error && <p role="alert" className="px-4 pb-2 text-sm text-red-400">{error}</p>}
       {picked.length > 0 && (
-        <ul aria-label="Pictures to send" className="flex gap-2 overflow-x-auto border-t border-neutral-900 px-3 pt-3">
+        <ul aria-label="Pictures to send" className="flex gap-2 overflow-x-auto border-t border-white/[0.08] px-3 pt-3">
           {picked.map((p) => (
             <li key={p.id} className="relative h-20 w-20 shrink-0 border border-neutral-800">
               {/* eslint-disable-next-line @next/next/no-img-element -- a local preview of a file not uploaded yet */}
@@ -319,7 +319,7 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
           ))}
         </ul>
       )}
-      <form onSubmit={send} className="flex items-end gap-2 border-t border-neutral-900 px-3 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+      <form onSubmit={send} className="flex items-end gap-2 border-t border-white/[0.08] px-3 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
         <input
           ref={chooser}
           type="file"
@@ -355,7 +355,7 @@ function Conversation({ me, group, onBack }: { me: Me; group: string; onBack: ()
             }
           }}
           placeholder="Message"
-          className="max-h-32 min-h-11 flex-1 resize-none border border-neutral-800 bg-neutral-950 px-3 py-2.5 text-base text-white outline-none focus:border-red-700"
+          className="max-h-32 min-h-11 flex-1 resize-none rounded-[20px] bg-[#1c1c1e] px-3 py-2.5 text-base text-white outline-none focus:border-red-700"
         />
         <button type="submit" disabled={sending || (!draft.trim() && picked.length === 0)} className="h-11 bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-40">
           {sending ? "Sending" : "Send"}

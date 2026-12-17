@@ -155,7 +155,7 @@ export function OvernightCard({ o }: { o: Overnight }) {
         </p>
       </div>
       {o.failed.length > 0 && (
-        <ul className="border-t border-neutral-900">
+        <ul className="border-t border-white/[0.08]">
           {o.failed.map((j) => (
             <li key={j.job} className="flex items-start gap-3 border-l-2 border-red-600 px-4 py-3">
               <Glyph name="alert" className="mt-0.5 text-red-500" />
@@ -173,12 +173,12 @@ export function OvernightCard({ o }: { o: Overnight }) {
       )}
       {rest > 0 && (
         <>
-          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between gap-3 border-t border-neutral-900 px-4 py-3 text-left text-sm text-neutral-300 hover:text-white">
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between gap-3 border-t border-white/[0.08] px-4 py-3 text-left text-sm text-neutral-300 hover:text-white">
             <span>{open ? "Hide them" : [o.ran.length ? `${o.ran.length} ran fine` : "", o.claude.length ? `${o.claude.length} finished by Claude` : ""].filter(Boolean).join(", ")}</span>
             <Glyph name="caret" className={`transition-transform ${open ? "rotate-180" : ""}`} />
           </button>
           {open && (
-            <ul className="max-h-80 divide-y divide-neutral-900 overflow-y-auto border-t border-neutral-900">
+            <ul className="max-h-80 divide-y divide-white/[0.08] overflow-y-auto border-t border-white/[0.08]">
               {o.claude.map((c) => (
                 <li key={`${c.at}-${c.title}`} className="flex items-start gap-3 px-4 py-3">
                   <Glyph name="check" className="mt-0.5 text-white" />
@@ -244,9 +244,9 @@ export function Updates({ data, token }: { data: Data; token: string }) {
         className="lg:col-span-8"
         title={`Updates · ${rows.length}`}
         action={
-          <div role="tablist" aria-label="Filter updates" className="flex border border-neutral-800">
+          <div role="tablist" aria-label="Filter updates" className="flex rounded-[9px] bg-[#1c1c1e] p-0.5">
             {FILTERS.map((f) => (
-              <button key={f.key} type="button" role="tab" aria-selected={filter === f.key} onClick={() => setFilter(f.key)} className={`px-2.5 py-1 text-xs ${filter === f.key ? "bg-white font-semibold text-black" : "text-neutral-400"}`}>
+              <button key={f.key} type="button" role="tab" aria-selected={filter === f.key} onClick={() => setFilter(f.key)} className={`rounded-[7px] px-2.5 py-1 text-xs font-semibold transition-colors duration-200 ease-out ${filter === f.key ? "bg-[#636366] text-white" : "text-neutral-400"}`}>
                 {f.name}
               </button>
             ))}
@@ -256,7 +256,7 @@ export function Updates({ data, token }: { data: Data; token: string }) {
         {rows.length === 0 ? (
           <Empty>{data.updates.length === 0 ? "Nothing yet. Invoices, payments, new clients and tasks given to you show here." : "Nothing of this kind yet."}</Empty>
         ) : (
-          <ul className="divide-y divide-neutral-900">
+          <ul className="divide-y divide-white/[0.08]">
             {rows.map((u) => {
               const g = updateGlyph(u.kind);
               return (

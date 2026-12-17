@@ -1,14 +1,21 @@
 /**
  * Small shared pieces for the phone app: how money and dates are written, the stroke glyphs, a number that
- * counts up, and the flat card every section sits in.
+ * counts up, and the rounded group every section sits in.
+ *
+ * The look is the calm grouped list of an iPhone app: Ali asked for it (Dec 17, 2026: "the ui looks old and out
+ * dated and perhaps to boxy, make them look like Apples ui design") and picked it from two pictures ("I like A
+ * a lot"). No square bordered boxes, no letter-spaced capitals: a quiet heading above a rounded grey group,
+ * one thing a row, hairlines between rows.
  */
 
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-/** The small capital label above a figure or a section. */
-export const label = "text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500";
+/** The quiet label above a figure or a section. */
+export const label = "text-[13px] font-medium text-neutral-500";
+/** The rounded grey group a list or a figure sits in. */
+export const group = "rounded-[20px] bg-[#1c1c1e]";
 
 /**
  * Dollars with no cents, for lists and figures.
@@ -40,9 +47,12 @@ export const daysAgo = (at: string | number | Date) => Math.max(0, Math.floor((D
  */
 export const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-export type GlyphName = "check" | "clock" | "alert" | "up" | "flat" | "down" | "dot" | "arrow" | "menu" | "close" | "back" | "plus" | "bell" | "repeat" | "picture" | "caret" | "calendar";
+export type GlyphName = "home" | "people" | "more" | "check" | "clock" | "alert" | "up" | "flat" | "down" | "dot" | "arrow" | "menu" | "close" | "back" | "plus" | "bell" | "repeat" | "picture" | "caret" | "calendar";
 
 const PATHS: Record<GlyphName, string> = {
+  home: "M2.5 7.5L8 3l5.5 4.5V13h-11z",
+  people: "M5.5 7a2 2 0 100-4 2 2 0 000 4zM2 13c0-2 1.5-3.5 3.5-3.5S9 11 9 13M11 7.5a1.75 1.75 0 100-3.5M11.5 9.5c1.5.3 2.5 1.6 2.5 3.5",
+  more: "M3.5 8v.01M8 8v.01M12.5 8v.01",
   check: "M3.5 8.5l3 3 6-7",
   clock: "M8 4.5V8l2.5 1.5M14 8A6 6 0 112 8a6 6 0 0112 0z",
   alert: "M8 5.5v3.5M8 11.5v.01M8 2l6.5 11.5h-13L8 2z",
@@ -70,7 +80,7 @@ const PATHS: Record<GlyphName, string> = {
  */
 export function Glyph({ name, size = 14, className = "" }: { name: GlyphName; size?: number; className?: string }) {
   return (
-    <svg aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "dot" ? 3 : 1.5} strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`}>
+    <svg aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "dot" ? 3 : name === "more" ? 2.5 : 1.5} strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`}>
       <path d={PATHS[name]} />
     </svg>
   );
@@ -110,8 +120,8 @@ export function CountUp({ value, format = (n: number) => Math.round(n).toLocaleS
 }
 
 /**
- * A flat, square-cornered card with a hairline border.
- * @param title The small capital label at the top. Left out for a card with no heading.
+ * A section: a quiet heading above a rounded grey group.
+ * @param title The heading above the group. Left out for a group with no heading.
  * @param action Something at the right of the heading, such as a link to the full list.
  * @param className Extra classes, usually the grid span.
  * @param flush True when the body runs edge to edge (lists); padded otherwise.
@@ -119,14 +129,14 @@ export function CountUp({ value, format = (n: number) => Math.round(n).toLocaleS
  */
 export function Card({ title, action, className = "", flush = false, children }: { title?: string; action?: ReactNode; className?: string; flush?: boolean; children: ReactNode }) {
   return (
-    <section className={`flex min-w-0 flex-col border border-neutral-800 bg-neutral-950 ${className}`}>
+    <section className={`flex min-w-0 flex-col ${className}`}>
       {title && (
-        <header className="flex items-center justify-between gap-3 border-b border-neutral-900 px-4 py-3">
-          <h2 className={label}>{title}</h2>
+        <header className="flex items-end justify-between gap-3 px-4 pb-2 pt-1">
+          <h2 className="text-[13px] font-medium uppercase tracking-wide text-neutral-500">{title}</h2>
           {action}
         </header>
       )}
-      <div className={`min-h-0 flex-1 ${flush ? "" : "p-4"}`}>{children}</div>
+      <div className={`min-h-0 flex-1 overflow-hidden ${group} ${flush ? "" : "p-4"}`}>{children}</div>
     </section>
   );
 }
@@ -144,13 +154,13 @@ export function Stat({ name, value, format, sub, tone, onClick }: { name: string
   const body = (
     <>
       <p className={label}>{name}</p>
-      <p className={`mt-2 text-3xl font-semibold tracking-tight ${tone === "warn" ? "text-amber-400" : tone === "quiet" ? "text-neutral-400" : "text-white"}`}>{value === null ? <span className="text-neutral-700">--</span> : <CountUp value={value} format={format} />}</p>
+      <p className={`mt-1 text-[28px] font-bold tracking-tight ${tone === "warn" ? "text-orange-400" : tone === "quiet" ? "text-neutral-400" : "text-white"}`}>{value === null ? <span className="text-neutral-700">--</span> : <CountUp value={value} format={format} />}</p>
       {sub && <p className="mt-1.5 text-xs leading-snug text-neutral-500">{sub}</p>}
     </>
   );
-  const box = "min-w-0 border border-neutral-800 bg-neutral-950 px-4 py-4 text-left";
+  const box = `min-w-0 ${group} px-4 py-3.5 text-left`;
   return onClick ? (
-    <button type="button" onClick={onClick} className={`${box} transition-colors hover:border-neutral-600`}>
+    <button type="button" onClick={onClick} className={`${box} transition-colors duration-200 ease-out active:bg-[#2c2c2e]`}>
       {body}
     </button>
   ) : (

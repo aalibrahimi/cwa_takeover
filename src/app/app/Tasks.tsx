@@ -71,15 +71,15 @@ export function TaskRow({ task, me, onChanged, showPeople = false, place = "" }:
   const people = showPeople ? (task.assignee ?? []).join(", ") : "";
   return (
     <li className="flex items-start gap-3 px-4 py-3">
-      <button type="button" role="checkbox" aria-checked={done} aria-label={done ? `Reopen ${task.title}` : `Mark ${task.title} done`} disabled={busy} onClick={() => void toggle()} className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center border ${done ? "border-neutral-600 bg-neutral-800 text-white" : "border-neutral-600 text-transparent hover:border-white"} disabled:opacity-50`}>
+      <button type="button" role="checkbox" aria-checked={done} aria-label={done ? `Reopen ${task.title}` : `Mark ${task.title} done`} disabled={busy} onClick={() => void toggle()} className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors duration-200 ease-out ${done ? "border-neutral-500 bg-neutral-500 text-black" : "border-neutral-600 text-transparent"} disabled:opacity-50`}>
         <Glyph name="check" size={12} />
       </button>
       <span className="min-w-0 flex-1">
-        <span className={`block text-sm leading-snug ${done ? "text-neutral-500 line-through" : "text-white"}`}>{task.title}</span>
+        <span className={`block text-[16px] leading-snug ${done ? "text-neutral-500 line-through" : "text-white"}`}>{task.title}</span>
         {(due.text || from || people || place) && (
-          <span className="mt-0.5 block text-xs text-neutral-500">
+          <span className="mt-0.5 block text-[13px] text-neutral-500">
             {[due.text && !done ? due.text : "", place, people, from].filter(Boolean).map((part, i) => (
-              <span key={part} className={i === 0 && due.late && !done ? "text-amber-400" : ""}>
+              <span key={part} className={i === 0 && due.late && !done ? "text-orange-400" : ""}>
                 {i > 0 ? " · " : ""}
                 {part}
               </span>
@@ -195,15 +195,15 @@ export function AddTask({ me, clients, projects, onAdded, open = false }: { me: 
 
   const mark = PRIORITY[priority];
   // Medium priority and no date are the usual case, so those two are a glyph alone and the row stays on one line.
-  const chip = "relative flex h-9 items-center justify-center gap-1.5 border px-2.5 text-sm focus-within:border-white";
-  const lit = "border-neutral-500 text-white";
-  const dim = "border-neutral-800 text-neutral-300";
+  const chip = "relative flex h-9 items-center justify-center gap-1.5 rounded-full px-3.5 text-sm";
+  const lit = "bg-[#48484a] text-white";
+  const dim = "bg-[#2c2c2e] text-neutral-300";
   const cover = "absolute inset-0 h-full w-full cursor-pointer opacity-0";
   return (
     <form onSubmit={add} className="flex flex-col gap-2">
       <div className="flex gap-2">
-        <input ref={input} aria-label="New task" placeholder={forMe ? "Add a task" : `Give ${to} a task`} value={text} onChange={(e) => setText(e.target.value)} onFocus={() => setUsed(true)} enterKeyHint="done" autoComplete="off" className="h-11 min-w-0 flex-1 border border-neutral-800 bg-black px-3 text-base text-white outline-none placeholder:text-neutral-500 focus:border-red-700" />
-        <button type="submit" disabled={busy || !typed.title} className="flex h-11 shrink-0 items-center justify-center gap-2 bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-40">
+        <input ref={input} aria-label="New task" placeholder={forMe ? "Add a task" : `Give ${to} a task`} value={text} onChange={(e) => setText(e.target.value)} onFocus={() => setUsed(true)} enterKeyHint="done" autoComplete="off" className="h-11 min-w-0 flex-1 rounded-xl bg-[#2c2c2e] px-3.5 text-base text-white outline-none placeholder:text-neutral-500 focus:ring-2 focus:ring-rose-500/60" />
+        <button type="submit" disabled={busy || !typed.title} className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 text-[15px] font-semibold text-white transition-transform duration-200 ease-out active:scale-95 disabled:opacity-40">
           <Glyph name="plus" />
           Add
         </button>
@@ -273,7 +273,7 @@ export function AddTask({ me, clients, projects, onAdded, open = false }: { me: 
               />
             </label>
             {day && !typed.due && (
-              <button type="button" aria-label="No date" onClick={() => setDay("")} className="flex h-9 w-9 items-center justify-center border border-l-0 border-neutral-500 text-neutral-400 hover:text-white">
+              <button type="button" aria-label="No date" onClick={() => setDay("")} className="ml-1.5 flex h-9 w-9 items-center justify-center rounded-full bg-[#2c2c2e] text-neutral-400 hover:text-white">
                 <Glyph name="close" size={12} />
               </button>
             )}
@@ -283,7 +283,7 @@ export function AddTask({ me, clients, projects, onAdded, open = false }: { me: 
       {offers.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           {offers.map((o) => (
-            <button key={o.insert} type="button" onClick={() => { setText(takeSuggestion(text, o.insert)); input.current?.focus(); }} className="h-9 border border-neutral-700 px-2.5 text-sm text-neutral-200 hover:border-white">
+            <button key={o.insert} type="button" onClick={() => { setText(takeSuggestion(text, o.insert)); input.current?.focus(); }} className="h-9 rounded-full bg-[#2c2c2e] px-3.5 text-sm text-neutral-200">
               {o.label}
             </button>
           ))}
@@ -320,9 +320,9 @@ export function Tasks({ me, data }: { me: Me; data: Data }) {
       <Card>
         <AddTask me={me} clients={data.clients} projects={data.projects} onAdded={data.reload} open />
       </Card>
-      <div role="tablist" aria-label="Whose tasks" className="flex self-start border border-neutral-800">
+      <div role="tablist" aria-label="Whose tasks" className="flex self-stretch rounded-[10px] bg-[#1c1c1e] p-0.5 lg:self-start">
         {(["mine", "all"] as const).map((w) => (
-          <button key={w} type="button" role="tab" aria-selected={whose === w} onClick={() => setWhose(w)} className={`px-4 py-2 text-sm ${whose === w ? "bg-white font-semibold text-black" : "text-neutral-400"}`}>
+          <button key={w} type="button" role="tab" aria-selected={whose === w} onClick={() => setWhose(w)} className={`flex-1 rounded-lg px-5 py-1.5 text-[13px] font-semibold transition-colors duration-200 ease-out ${whose === w ? "bg-[#636366] text-white" : "text-neutral-400"}`}>
             {w === "mine" ? "Mine" : "Everyone's"}
           </button>
         ))}
@@ -330,7 +330,7 @@ export function Tasks({ me, data }: { me: Me; data: Data }) {
       <div className="grid gap-3 lg:grid-cols-3 lg:items-start lg:gap-4">
         {groups.map((g) => (
           <Card key={g.name} flush title={`${g.name} · ${g.rows.length}`}>
-            {g.rows.length === 0 ? <Empty>{g.name === "Done lately" ? "Nothing finished yet." : "Nothing here."}</Empty> : <ul className="divide-y divide-neutral-900">{g.rows.map((t) => <TaskRow key={t.todo_id} task={t} me={me} onChanged={data.reload} showPeople={whose === "all"} place={placeOf(t, data.clients, data.projects)} />)}</ul>}
+            {g.rows.length === 0 ? <Empty>{g.name === "Done lately" ? "Nothing finished yet." : "Nothing here."}</Empty> : <ul className="divide-y divide-white/[0.08]">{g.rows.map((t) => <TaskRow key={t.todo_id} task={t} me={me} onChanged={data.reload} showPeople={whose === "all"} place={placeOf(t, data.clients, data.projects)} />)}</ul>}
           </Card>
         ))}
       </div>

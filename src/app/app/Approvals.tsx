@@ -183,14 +183,14 @@ export function ApprovalsCard({ go, className = "" }: { go: (view: View) => void
   return (
     <Card flush title="Waiting on a yes" className={className} action={inbox.oldest ? <span className="text-xs tabular-nums text-neutral-500">the oldest from {since(inbox.oldest, rows.at)}</span> : undefined}>
       <div className="grid min-w-0 lg:grid-cols-[19rem_minmax(0,1fr)]">
-        <div className="min-w-0 lg:border-r lg:border-neutral-900">
+        <div className="min-w-0 lg:border-r lg:border-white/[0.08]">
           <div className="flex items-end gap-3 px-4 pb-3 pt-4">
             <p className="text-4xl font-semibold leading-none tracking-tight text-white">
               <CountUp value={total} />
             </p>
             <p className="min-w-0 pb-0.5 text-sm leading-snug text-neutral-300">{total === 0 ? "All answered. Nothing waits on you." : total === 1 ? "thing will not move without you" : "things will not move without you"}</p>
           </div>
-          <ul className="border-t border-neutral-900">
+          <ul className="border-t border-white/[0.08]">
             {inbox.groups.map((g) => {
               const on = g.key === group.key;
               return (
@@ -206,8 +206,8 @@ export function ApprovalsCard({ go, className = "" }: { go: (view: View) => void
           </ul>
         </div>
 
-        <div className="flex min-w-0 flex-col border-t border-neutral-900 lg:border-t-0">
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-neutral-900 px-4 py-3">
+        <div className="flex min-w-0 flex-col border-t border-white/[0.08] lg:border-t-0">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-white/[0.08] px-4 py-3">
             <p className="min-w-0 max-w-prose flex-1 basis-56 text-sm leading-snug text-neutral-200">{group.what}</p>
             {group.answer === "outreach" && (
               <button type="button" onClick={() => go("outreach")} className="flex h-10 shrink-0 items-center gap-2 bg-white px-4 text-sm font-semibold text-black">
@@ -216,12 +216,12 @@ export function ApprovalsCard({ go, className = "" }: { go: (view: View) => void
             )}
           </div>
           {error && (
-            <p role="alert" className="border-b border-neutral-900 px-4 py-2.5 text-sm leading-snug text-red-400">
+            <p role="alert" className="border-b border-white/[0.08] px-4 py-2.5 text-sm leading-snug text-red-400">
               {error}
             </p>
           )}
           {/* The card keeps its height: a long list scrolls in here. */}
-          <ul key={group.key} className="max-h-96 divide-y divide-neutral-900 overflow-y-auto lg:h-80 lg:max-h-none">
+          <ul key={group.key} className="max-h-96 divide-y divide-white/[0.08] overflow-y-auto lg:h-80 lg:max-h-none">
             {group.asks.map((a) => {
               const done = !!ticked[a.id];
               return (
@@ -246,7 +246,7 @@ export function ApprovalsCard({ go, className = "" }: { go: (view: View) => void
             })}
           </ul>
           {rows.problems.length > 0 && (
-            <p role="alert" className="border-t border-neutral-900 px-4 py-2.5 text-sm leading-snug text-amber-400">
+            <p role="alert" className="border-t border-white/[0.08] px-4 py-2.5 text-sm leading-snug text-amber-400">
               {rows.problems.join(" ")}
             </p>
           )}

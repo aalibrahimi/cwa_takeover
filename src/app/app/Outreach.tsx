@@ -119,7 +119,7 @@ export function Outreach({ token }: { token: string }) {
         {data.toCall.length === 0 ? (
           <Empty>Nobody to call. The finder adds leads each morning.</Empty>
         ) : (
-          <ul className="divide-y divide-neutral-900">
+          <ul className="divide-y divide-white/[0.08]">
             {data.toCall.map((l) => {
               const on = open === l.id;
               return (
@@ -140,7 +140,7 @@ export function Outreach({ token }: { token: string }) {
                     )}
                   </div>
                   {on && (
-                    <div className="flex flex-col gap-3 border-t border-neutral-900 px-4 py-3">
+                    <div className="flex flex-col gap-3 border-t border-white/[0.08] px-4 py-3">
                       {l.website && <p className="truncate text-sm text-neutral-400">{l.website.replace(/^https?:\/\//, "")}</p>}
                       {l.fromMaps && <p className="text-xs text-neutral-600">Name, number and rating as Google Maps shows them now.</p>}
                       <div className="flex flex-wrap gap-x-5 gap-y-2">
@@ -167,7 +167,7 @@ export function Outreach({ token }: { token: string }) {
         {data.drafts.length === 0 ? (
           <Empty>No draft is waiting. One is written only when a business's site shows something worth writing about.</Empty>
         ) : (
-          <ul className="divide-y divide-neutral-900">
+          <ul className="divide-y divide-white/[0.08]">
             {data.drafts.map((d) => {
               const on = open === d.id;
               return (
@@ -180,7 +180,7 @@ export function Outreach({ token }: { token: string }) {
                     <Glyph name="arrow" size={12} className={`text-neutral-500 transition-transform ${on ? "rotate-90" : ""}`} />
                   </button>
                   {on && (
-                    <div className="flex flex-col gap-3 border-t border-neutral-900 px-4 py-3">
+                    <div className="flex flex-col gap-3 border-t border-white/[0.08] px-4 py-3">
                       <p className="text-xs text-neutral-500">
                         To {d.to}
                         {d.why ? ` · found on their site: ${d.why}` : ""}
@@ -201,7 +201,7 @@ export function Outreach({ token }: { token: string }) {
 
       {data.sent.length > 0 && (
         <Card title={`Went out today · ${data.sent.length} of ${data.cap}`} flush>
-          <ul className="divide-y divide-neutral-900">
+          <ul className="divide-y divide-white/[0.08]">
             {data.sent.map((s) => (
               <li key={s.id} className="flex items-baseline justify-between gap-3 px-4 py-3 text-sm">
                 <span className="min-w-0 truncate text-neutral-200">{s.name}</span>
